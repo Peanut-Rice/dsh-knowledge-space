@@ -24,10 +24,16 @@
 
 ## 安装
 
-在 DSH 的 **插件 → 添加插件** 中选择本目录，或让 Agent 调用 `plugin_manager` 的 `install_bundle`，目标为本目录的绝对路径：
+本插件是一个独立的 DSH bundle，拿到仓库放到本地任意目录即可：
+
+```bash
+git clone https://github.com/Peanut-Rice/dsh-knowledge-space.git
+```
+
+然后在 DSH 的 **插件 → 添加插件** 中选择该目录，或让 Agent 调用 `plugin_manager` 的 `install_bundle`，目标为该目录的绝对路径，例如：
 
 ```text
-D:\DSH\MySpace\dsh-knowledge-space
+D:\DSH\plugins\dsh-knowledge-space
 ```
 
 安装后侧边栏出现「我的资料空间」入口。本插件不修改 DSH 核心代码，可独立启停。
