@@ -1,0 +1,6 @@
+# dsh-knowledge-space bundle patch: inserts the Host half of the plugin.
+# The plugin manages its own data directory (default: $DSH_HOME/knowledge-space).
+- insert:
+    - id: knowledge-space
+      name: 'dsh-knowledge-space'
+      config: {}

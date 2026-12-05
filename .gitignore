@@ -1,0 +1,16 @@
+# dependencies
+node_modules/
+package-lock.json
+pnpm-lock.yaml
+
+# local plugin data / runtime output
+.dsh-data/
+knowledge-space-data/
+*.log
+
+# editor & OS noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

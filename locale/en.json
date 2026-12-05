@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "My knowledge space",
+    "description": "Turns a set of sources into a traceable, maintainable knowledge wiki, then supports research, comparison and reports over those sources. Sources, wiki pages, research sessions and results stay isolated per space.",
+    "detail": "docs/DETAIL.md"
+  }
+}
