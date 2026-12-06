@@ -27,6 +27,7 @@ window.__ModuleLoader__.load({
     const tabKeyOf = spaceId => `dsh-knowledge-space:tab:${spaceId}`
     const wikiKeyOf = spaceId => `dsh-knowledge-space:wiki:${spaceId}`
     const sessionKeyOf = spaceId => `dsh-knowledge-space:session:${spaceId}`
+    const focusKeyOf = spaceId => `dsh-knowledge-space:focus:${spaceId}`
     const draftKeyOf = (spaceId, sessionId) => `dsh-knowledge-space:draft:${spaceId}:${sessionId || 'none'}`
     const scrollKeyOf = (spaceId, sessionId) => `dsh-knowledge-space:scroll:${spaceId}:${sessionId || 'none'}`
 
@@ -40,6 +41,7 @@ window.__ModuleLoader__.load({
       optional: '可选',
       create: '创建',
       cancel: '取消',
+      confirm: '确认',
       save: '保存',
       saving: '保存中…',
       delete: '删除',
@@ -112,6 +114,7 @@ window.__ModuleLoader__.load({
       cancelDone: '已取消加工',
       saved: '已保存',
       previewTitle: '文件预览',
+      previewSourceHint: '下面是解析出的原文段落；需要完整原文件时可点「下载」。',
       sourceCount: '出处',
       related: '相关页面',
       showMore: '显示更多',
@@ -141,6 +144,25 @@ window.__ModuleLoader__.load({
       openSource: '查看原文',
       recallHint: '没有检索到匹配内容',
       tryTerms: '试试这些原词',
+      focusMode: '专注模式',
+      exitFocus: '退出专注',
+      sessionList: '会话列表',
+      stop: '停止',
+      stopping: '正在停止…',
+      stopped: '已停止',
+      stagePlanning: '正在拆解问题…',
+      stageRetrieving: '正在检索资料…',
+      stageAnswering: '正在生成回答…',
+      streamFailed: '流式连接中断，请重试',
+      copy: '复制',
+      copied: '已复制',
+      interrupted: '已中断',
+      jumpLatest: '回到底部',
+      citedAt: '本处引用',
+      citeNotLocated: '没有精确定位到引用段落，已从文件开头显示',
+      citeAmbiguous: '文件名不唯一，无法定位；请使用完整文件名',
+      searchSessions: '搜索会话标题',
+      noMatchSessions: '没有匹配的会话',
     }
 
     const en = {
@@ -153,6 +175,7 @@ window.__ModuleLoader__.load({
       optional: 'optional',
       create: 'Create',
       cancel: 'Cancel',
+      confirm: 'Confirm',
       save: 'Save',
       saving: 'Saving…',
       delete: 'Delete',
@@ -225,6 +248,7 @@ window.__ModuleLoader__.load({
       cancelDone: 'Processing cancelled',
       saved: 'Saved',
       previewTitle: 'File preview',
+      previewSourceHint: 'The passages below are parsed from the original; use Download for the complete file.',
       sourceCount: 'Sources',
       related: 'Related pages',
       showMore: 'Show more',
@@ -254,9 +278,31 @@ window.__ModuleLoader__.load({
       openSource: 'Open source',
       recallHint: 'Nothing matched',
       tryTerms: 'Try these original terms',
+      focusMode: 'Focus mode',
+      exitFocus: 'Exit focus',
+      sessionList: 'Sessions',
+      stop: 'Stop',
+      stopping: 'Stopping…',
+      stopped: 'Stopped',
+      stagePlanning: 'Breaking the question into parts…',
+      stageRetrieving: 'Searching the sources…',
+      stageAnswering: 'Writing the answer…',
+      streamFailed: 'The stream disconnected; please retry',
+      copy: 'Copy',
+      copied: 'Copied',
+      interrupted: 'Interrupted',
+      jumpLatest: 'Back to latest',
+      citedAt: 'Cited at',
+      citeNotLocated: 'The cited passage was not located exactly; showing the file from the start',
+      citeAmbiguous: 'The file name is ambiguous; use the full name to locate it',
+      searchSessions: 'Search sessions',
+      noMatchSessions: 'No matching session',
     }
 
     let app = null
+    // Last focus outside our modal, used to restore focus after a dialog closes
+    // (React's autoFocus can run before a modal's effect sees the trigger).
+    let lastFocusedOutsideModal = null
 
     // ------------------------------------------------------------------ icons
     const ICON_PATHS = {
@@ -281,6 +327,13 @@ window.__ModuleLoader__.load({
       doc: ['M6 3h8l4 4v14H6z', 'M14 3v4h4', 'M9 12h6', 'M9 16h6'],
       search: ['M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z', 'M20 20l-4-4'],
       clock: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', 'M12 7v5l3 2'],
+      expand: ['M4 9V4h5', 'M20 15v5h-5', 'M15 4h5v5', 'M9 20H4v-5'],
+      compress: ['M9 4v5H4', 'M15 20v-5h5', 'M20 9h-5V4', 'M4 15h5v5'],
+      list: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
+      send: ['M22 2L11 13', 'M22 2l-7 20-4-9-9-4z'],
+      stop: ['M7 7h10v10H7z'],
+      copy: ['M9 9h10v12H9z', 'M5 15V5h10'],
+      down: ['M6 9l6 6 6-6'],
     }
 
     function Icon({ name, size = 16 }) {
@@ -326,6 +379,32 @@ window.__ModuleLoader__.load({
       return useMemo(() => makeT(localeId), [localeId])
     }
 
+    /** Re-render at most once per `ms` while `value` keeps changing; the timer reads the latest value. */
+    function useThrottledValue(value, ms) {
+      const [snapshot, setSnapshot] = useState(value)
+      const lastRef = useRef(0)
+      const timerRef = useRef(null)
+      const valueRef = useRef(value)
+      valueRef.current = value
+      useEffect(() => {
+        const now = Date.now()
+        if (value === '' || now - lastRef.current >= ms) {
+          lastRef.current = now
+          setSnapshot(value)
+          return undefined
+        }
+        if (timerRef.current) return undefined
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null
+          lastRef.current = Date.now()
+          setSnapshot(valueRef.current)
+        }, ms - (now - lastRef.current))
+        return undefined
+      }, [value, ms])
+      useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current) }, [])
+      return snapshot
+    }
+
     async function request(method, path, body) {
       const init = { method, headers: {} }
       if (body !== undefined) {
@@ -336,6 +415,96 @@ window.__ModuleLoader__.load({
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.error || `${method} ${path} 失败 (${response.status})`)
       return data
+    }
+
+    // -------------------------------------------------- live research streams
+    // One in-flight answer per session, shared across tab switches: the research
+    // tab unmounts when the user looks at files or the wiki, but the answer keeps
+    // streaming into this record and a remount picks it up again.
+    const liveStreams = new Map()
+
+    function liveKeyOf(spaceId, sessionId) {
+      return `${spaceId}:${sessionId}`
+    }
+
+    function liveStreamOf(spaceId, sessionId) {
+      return sessionId ? liveStreams.get(liveKeyOf(spaceId, sessionId)) : undefined
+    }
+
+    function notifyLive(record) {
+      for (const listener of [...record.listeners]) {
+        try { listener(record) } catch { /* a detached subscriber must not stop the stream */ }
+      }
+    }
+
+    function updateLive(record, patch) {
+      Object.assign(record, patch)
+      notifyLive(record)
+    }
+
+    function startLive(spaceId, sessionId, question, localUserId) {
+      const record = {
+        key: liveKeyOf(spaceId, sessionId),
+        spaceId,
+        sessionId,
+        question,
+        localUserId,
+        text: '',
+        stage: 'retrieving',
+        stopping: false,
+        done: false,
+        controller: new AbortController(),
+        listeners: new Set(),
+      }
+      liveStreams.set(record.key, record)
+      return record
+    }
+
+    function finishLive(record) {
+      record.done = true
+      liveStreams.delete(record.key)
+      notifyLive(record)
+    }
+
+    function subscribeLive(record, listener) {
+      record.listeners.add(listener)
+      listener(record)
+      return () => { record.listeners.delete(listener) }
+    }
+
+    function liveSnapshot(record) {
+      return record
+        ? { text: record.text, stage: record.stage, stopping: record.stopping, question: record.question, localUserId: record.localUserId }
+        : null
+    }
+
+    /** Read one SSE response and dispatch its `event` / `data` frames. */
+    async function readEventStream(response, onEvent) {
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      try {
+        for (;;) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          let boundary
+          while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+            const frame = buffer.slice(0, boundary)
+            buffer = buffer.slice(boundary + 2)
+            let event = 'message'
+            let data = ''
+            for (const line of frame.split('\n')) {
+              if (line.startsWith('event:')) event = line.slice(6).trim()
+              else if (line.startsWith('data:')) data += line.slice(5).trim()
+            }
+            if (!data) continue
+            onEvent(event, JSON.parse(data))
+          }
+        }
+      } finally {
+        try { reader.releaseLock() } catch { /* already released */ }
+      }
     }
 
     async function uploadOne(spaceId, file) {
@@ -421,8 +590,16 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function IconButton({ icon, label, onClick, disabled, danger }) {
-      return h('button', { type: 'button', className: classNames('ks-icon-btn', danger && 'ks-icon-btn-danger'), 'aria-label': label, title: label, onClick, disabled }, h(Icon, { name: icon, size: 16 }))
+    function IconButton({ icon, label, onClick, disabled, danger, pressed }) {
+      return h('button', {
+        type: 'button',
+        className: classNames('ks-icon-btn', danger && 'ks-icon-btn-danger', pressed && 'ks-icon-btn-active'),
+        'aria-label': label,
+        'aria-pressed': pressed === undefined ? undefined : pressed,
+        title: label,
+        onClick,
+        disabled,
+      }, h(Icon, { name: icon, size: 16 }))
     }
 
     function Chip({ tone = 'neutral', children }) {
@@ -437,21 +614,78 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'ks-empty' }, h('div', { className: 'ks-empty-icon' }, h(Icon, { name: icon, size: 26 })), h('p', { className: 'ks-empty-title' }, title), hint ? h('p', { className: 'ks-empty-hint' }, hint) : null, action || null)
     }
 
+    /** Keyboard-reachable elements inside one container, in DOM order. */
+    function focusableIn(node) {
+      if (!node) return []
+      return [...node.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+        .filter(element => element.getClientRects().length > 0)
+    }
+
     function Modal({ title, onClose, children, footer, wide }) {
+      const t = useT()
+      const modalRef = useRef(null)
+      const previousFocusRef = useRef(null)
+      const onCloseRef = useRef(onClose)
+      onCloseRef.current = onClose
       useEffect(() => {
+        const node = modalRef.current
+        const previous = document.activeElement
+        const trigger = previous instanceof HTMLElement && !node?.contains(previous) ? previous : lastFocusedOutsideModal
+        previousFocusRef.current = trigger instanceof HTMLElement ? trigger : null
+        const previousOverflow = document.body.style.overflow
+        document.body.style.overflow = 'hidden'
+        // The page itself is the scroll container (body is not); lock it too so
+        // the wheel cannot move the content behind the overlay.
+        const scrollPage = node?.closest?.('.ks-page') ?? null
+        const previousPageOverflow = scrollPage?.style.overflow ?? ''
+        if (scrollPage) scrollPage.style.overflow = 'hidden'
+        const target = node?.querySelector('[autofocus], .ks-modal-body input:not([disabled]), .ks-modal-body textarea:not([disabled]), .ks-modal-body select:not([disabled])') || node
+        target?.focus?.({ preventScroll: true })
         const onKey = event => {
-          if (event.key === 'Escape') onClose()
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            onCloseRef.current()
+            return
+          }
+          if (event.key !== 'Tab' || !node) return
+          const focusables = focusableIn(node)
+          if (focusables.length === 0) {
+            event.preventDefault()
+            node.focus()
+            return
+          }
+          const first = focusables[0]
+          const last = focusables[focusables.length - 1]
+          const active = document.activeElement
+          if (active === node) {
+            event.preventDefault()
+            ;(event.shiftKey ? last : first).focus()
+            return
+          }
+          if (event.shiftKey && (active === first || !node.contains(active))) {
+            event.preventDefault()
+            last.focus()
+          } else if (!event.shiftKey && (active === last || !node.contains(active))) {
+            event.preventDefault()
+            first.focus()
+          }
         }
         window.addEventListener('keydown', onKey)
-        return () => window.removeEventListener('keydown', onKey)
-      }, [onClose])
+        return () => {
+          window.removeEventListener('keydown', onKey)
+          document.body.style.overflow = previousOverflow
+          if (scrollPage) scrollPage.style.overflow = previousPageOverflow
+          const previousElement = previousFocusRef.current
+          if (previousElement && previousElement.isConnected) previousElement.focus?.({ preventScroll: true })
+        }
+      }, [])
       return h(
         'div',
         { className: 'ks-overlay', onMouseDown: event => { if (event.target === event.currentTarget) onClose() } },
         h(
           'div',
-          { className: classNames('ks-modal', wide && 'ks-modal-wide'), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-          h('div', { className: 'ks-modal-head' }, h('h2', null, title), h(IconButton, { icon: 'close', label: '关闭', onClick: onClose })),
+          { ref: modalRef, tabIndex: -1, className: classNames('ks-modal', wide && 'ks-modal-wide'), role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+          h('div', { className: 'ks-modal-head' }, h('h2', null, title), h(IconButton, { icon: 'close', label: t('close'), onClick: onClose })),
           h('div', { className: 'ks-modal-body' }, children),
           footer ? h('div', { className: 'ks-modal-foot' }, footer) : null,
         ),
@@ -459,9 +693,10 @@ window.__ModuleLoader__.load({
     }
 
     function ConfirmModal({ title, message, confirmLabel, onConfirm, onClose, danger }) {
+      const t = useT()
       return h(
         Modal,
-        { title, onClose, footer: [h(Button, { key: 'cancel', onClick: onClose }, '取消'), h(Button, { key: 'ok', variant: danger ? 'danger' : 'primary', onClick: onConfirm }, confirmLabel || '确认')] },
+        { title, onClose, footer: [h(Button, { key: 'cancel', onClick: onClose }, t('cancel')), h(Button, { key: 'ok', variant: danger ? 'danger' : 'primary', onClick: onConfirm }, confirmLabel || t('confirm'))] },
         h('p', { className: 'ks-confirm-text' }, message),
       )
     }
@@ -481,7 +716,152 @@ window.__ModuleLoader__.load({
     }
 
     // -------------------------------------------------------------- markdown
-    function inline(text, onWikiLink) {
+    // Inline citations in an answer look like（文件名 · 段落 40）or a bare
+    // `文件名 · 段落 40` in a table cell. They are matched against the space's
+    // file names — including shortened spellings the model invents — and rendered
+    // as buttons that open the original passage.
+    const CITE_LOCATOR_START = /^\s*(?:段落|第\s*\d+\s*(?:段|页|张幻灯片)|封面|工作表|幻灯片|页码|行\s*\d+)/
+    const CITE_STOP = new Set(['）', ')', '|', '\n', '；', ';', '。', '，', ',', '（', '('])
+
+    /** Candidate spellings of one file name, longest first. */
+    function citationVariants(files) {
+      const variants = []
+      const seen = new Set()
+      const owners = new Map()
+      for (const file of files ?? []) {
+        const name = String(file?.name ?? '').trim()
+        if (!name) continue
+        const ext = (/\.[a-z0-9]+$/i.exec(name) ?? [''])[0]
+        const noExt = ext ? name.slice(0, -ext.length) : name
+        const short = noExt.replace(/^中国光大银行/, '')
+        const shortNoVersion = short.replace(/v\d+(?:\.\d+)*.*$/i, '')
+        const fullNoVersion = noExt.replace(/v\d+(?:\.\d+)*.*$/i, '')
+        for (const raw of [name, noExt, `${short}${ext}`, short, `${shortNoVersion}${ext}`, shortNoVersion, fullNoVersion]) {
+          const text = String(raw ?? '').trim()
+          if (text.length < 4) continue
+          const lower = text.toLowerCase()
+          const key = `${file.id}\u0000${lower}`
+          if (seen.has(key)) continue
+          seen.add(key)
+          const fileIds = owners.get(lower) ?? new Set()
+          fileIds.add(file.id)
+          owners.set(lower, fileIds)
+          variants.push({ file, raw: text, lower })
+        }
+      }
+      for (const variant of variants) variant.ambiguous = (owners.get(variant.lower)?.size ?? 0) > 1
+      variants.sort((left, right) => right.raw.length - left.raw.length)
+      return variants
+    }
+
+    /** Canonical locator labels for a citation's locator text. */
+    function parseCitationLabels(locator) {
+      const labels = []
+      let lastKind = ''
+      for (const raw of String(locator ?? '').split(/[、,，；;]/)) {
+        const part = raw.trim()
+        if (!part) continue
+        let match
+        if ((match = /段落\s*(\d+)/.exec(part))) { lastKind = '段落'; labels.push(`段落 ${match[1]}`) }
+        else if ((match = /第\s*(\d+)\s*段/.exec(part))) { lastKind = '段落'; labels.push(`段落 ${match[1]}`) }
+        else if ((match = /第\s*(\d+)\s*页/.exec(part))) { lastKind = '页'; labels.push(`第 ${match[1]} 页`) }
+        else if (/封面/.test(part)) { lastKind = '段落'; labels.push('段落 1') }
+        else if ((match = /工作表[「"“]?([^」"”]*)[」"”]?\s*第\s*(\d+)\s*行/.exec(part))) {
+          lastKind = '工作表'
+          const name = match[1].trim()
+          labels.push(name ? `工作表「${name}」第 ${match[2]} 行` : `工作表行 ${match[2]}`)
+        }
+        else if ((match = /工作表(?:行)?\s*(\d+)/.exec(part))) { lastKind = '工作表'; labels.push(`工作表行 ${match[1]}`) }
+        else if ((match = /第\s*(\d+)\s*张幻灯片/.exec(part))) { lastKind = '幻灯片'; labels.push(`第 ${match[1]} 张幻灯片`) }
+        else if ((match = /幻灯片\s*(\d+)/.exec(part))) { lastKind = '幻灯片'; labels.push(`第 ${match[1]} 张幻灯片`) }
+        else if ((match = /^(\d+)$/.exec(part)) && lastKind === '段落') labels.push(`段落 ${match[1]}`)
+      }
+      return [...new Set(labels)].slice(0, 6)
+    }
+
+    function splitWithVariants(text, variants) {
+      const source = String(text ?? '')
+      if (variants.length === 0) return [{ text: source }]
+      const spans = []
+      for (let dot = 0; dot < source.length; dot += 1) {
+        if (source[dot] !== '·' && source[dot] !== '・') continue
+        let end = dot
+        while (end > 0 && /\s/.test(source[end - 1])) end -= 1
+        if (end === 0) continue
+        let matched = null
+        for (const variant of variants) {
+          if (end < variant.raw.length) continue
+          if (source.slice(end - variant.raw.length, end).toLowerCase() !== variant.lower) continue
+          matched = variant
+          break
+        }
+        if (!matched) continue
+        let cursor = dot + 1
+        while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1
+        if (!CITE_LOCATOR_START.test(source.slice(cursor))) continue
+        let stop = cursor
+        const limit = Math.min(source.length, cursor + 90)
+        while (stop < limit && !CITE_STOP.has(source[stop])) stop += 1
+        const locator = source.slice(cursor, stop).replace(/[，,]\s*$/, '').trim()
+        if (!locator) continue
+        const labels = parseCitationLabels(locator)
+        if (labels.length === 0) continue
+        const start = end - matched.raw.length
+        const spanEnd = cursor + locator.length
+        const span = { start, end: spanEnd, text: source.slice(start, spanEnd), labels, locator }
+        if (matched.ambiguous) span.ambiguous = true
+        else span.file = matched.file
+        spans.push(span)
+      }
+      if (spans.length === 0) return [{ text: source }]
+      spans.sort((left, right) => left.start - right.start)
+      const parts = []
+      let last = 0
+      for (const span of spans) {
+        if (span.start < last) continue
+        if (span.start > last) parts.push({ text: source.slice(last, span.start) })
+        parts.push({ ...span, ...(span.ambiguous ? {} : { cite: true }) })
+        last = span.end
+      }
+      if (last < source.length) parts.push({ text: source.slice(last) })
+      return parts
+    }
+
+    function splitInlineCitations(text, files) {
+      return splitWithVariants(text, citationVariants(files))
+    }
+
+    /** Build the per-Markdown citation face once, reusing the variant table. */
+    function createCitationContext(files, onOpen, label, ambiguousLabel) {
+      const variants = citationVariants(files)
+      if (variants.length === 0) return null
+      return {
+        split: text => splitWithVariants(text, variants),
+        open: onOpen,
+        label: label || '查看原文',
+        ambiguousLabel: ambiguousLabel || '文件名不唯一，无法定位',
+      }
+    }
+
+    /**
+     * Decide how one Markdown link may be rendered. Only http(s), mailto, `#`
+     * anchors and protocol-relative URLs become real links; relative links
+     * become wiki links only when the consumer supplied a handler. Everything
+     * else (javascript:, data:, file:, unknown schemes) stays plain text.
+     */
+    function classifyMarkdownLink(href, hasHandler) {
+      const value = String(href ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim()
+      if (!value) return { kind: 'text' }
+      if (/^https?:\/\//i.test(value)) return { kind: 'external', href: value }
+      if (/^mailto:/i.test(value)) return { kind: 'external', href: value }
+      if (value.startsWith('#')) return { kind: 'anchor', href: value }
+      if (value.startsWith('//')) return { kind: 'external', href: value }
+      if (/^[a-z][a-z0-9+.-]*:/i.test(value)) return { kind: 'text' }
+      if (hasHandler) return { kind: 'wiki', href: value }
+      return { kind: 'text' }
+    }
+
+    function renderInline(text, onWikiLink) {
       const nodes = []
       const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g
       let last = 0
@@ -496,15 +876,20 @@ window.__ModuleLoader__.load({
         else {
           const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)
           if (link) {
-            const href = link[2]
-            const external = /^(https?:|mailto:|#)/i.test(href)
-            nodes.push(h('a', {
-              key: key++,
-              href,
-              target: external ? '_blank' : undefined,
-              rel: external ? 'noreferrer' : undefined,
-              onClick: external || !onWikiLink ? undefined : event => { event.preventDefault(); onWikiLink(href) },
-            }, link[1]))
+            const classified = classifyMarkdownLink(link[2], Boolean(onWikiLink))
+            if (classified.kind === 'text') {
+              nodes.push(link[1])
+            } else {
+              const external = classified.kind === 'external'
+              const mail = /^mailto:/i.test(classified.href)
+              nodes.push(h('a', {
+                key: key++,
+                href: classified.href,
+                target: external && !mail ? '_blank' : undefined,
+                rel: external && !mail ? 'noreferrer noopener' : undefined,
+                onClick: classified.kind === 'wiki' ? event => { event.preventDefault(); onWikiLink(classified.href) } : undefined,
+              }, link[1]))
+            }
           } else nodes.push(token)
         }
         last = match.index + token.length
@@ -513,11 +898,42 @@ window.__ModuleLoader__.load({
       return nodes
     }
 
+    function inline(text, onWikiLink, citation) {
+      const source = String(text ?? '')
+      if (!citation) return renderInline(source, onWikiLink)
+      const parts = citation.split(source)
+      const nodes = []
+      for (const part of parts) {
+        if (part.ambiguous) {
+          nodes.push(h('span', {
+            key: `amb-${nodes.length}`,
+            className: 'ks-cite-ambiguous',
+            title: citation.ambiguousLabel,
+          }, part.text))
+        } else if (part.cite) {
+          nodes.push(h('button', {
+            key: `cite-${nodes.length}`,
+            type: 'button',
+            className: 'ks-cite-inline',
+            title: `${citation.label}：${part.file.name}${part.labels.length > 0 ? ` · ${part.labels.join('、')}` : ''}`,
+            onClick: () => citation.open(part),
+          }, part.text))
+        } else if (part.text) {
+          nodes.push(...renderInline(part.text, onWikiLink))
+        }
+      }
+      return nodes
+    }
+
     function isBlockStart(line) {
       return /^```/.test(line) || /^#{1,6}\s+/.test(line) || /^\s*[-*+]\s+/.test(line) || /^\s*\d+\.\s+/.test(line) || /^>\s?/.test(line) || /^\s*([-*_])(\s*\1){2,}\s*$/.test(line) || /^\s*\|.*\|\s*$/.test(line)
     }
 
-    function Markdown({ text, onWikiLink }) {
+    function Markdown({ text, onWikiLink, files, onCitation, citationLabel, citationAmbiguousLabel }) {
+      const citation = useMemo(
+        () => (files && files.length > 0 && onCitation ? createCitationContext(files, onCitation, citationLabel, citationAmbiguousLabel) : null),
+        [files, onCitation, citationLabel, citationAmbiguousLabel],
+      )
       const blocks = useMemo(() => {
         const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n')
         const output = []
@@ -538,26 +954,26 @@ window.__ModuleLoader__.load({
           if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { output.push(h('hr', { key: key++ })); index += 1; continue }
           const heading = /^(#{1,6})\s+(.*)$/.exec(line)
           if (heading) {
-            output.push(h(`h${Math.min(heading[1].length, 6)}`, { key: key++ }, inline(heading[2], onWikiLink)))
+            output.push(h(`h${Math.min(heading[1].length, 6)}`, { key: key++ }, inline(heading[2], onWikiLink, citation)))
             index += 1
             continue
           }
           if (/^>\s?/.test(line)) {
             const quote = []
             while (index < lines.length && /^>\s?/.test(lines[index])) { quote.push(lines[index].replace(/^>\s?/, '')); index += 1 }
-            output.push(h('blockquote', { key: key++ }, inline(quote.join(' '), onWikiLink)))
+            output.push(h('blockquote', { key: key++ }, inline(quote.join(' '), onWikiLink, citation)))
             continue
           }
           if (/^\s*[-*+]\s+/.test(line)) {
             const items = []
             while (index < lines.length && /^\s*[-*+]\s+/.test(lines[index])) { items.push(lines[index].replace(/^\s*[-*+]\s+/, '')); index += 1 }
-            output.push(h('ul', { key: key++ }, items.map((item, itemIndex) => h('li', { key: itemIndex }, inline(item, onWikiLink)))))
+            output.push(h('ul', { key: key++ }, items.map((item, itemIndex) => h('li', { key: itemIndex }, inline(item, onWikiLink, citation)))))
             continue
           }
           if (/^\s*\d+\.\s+/.test(line)) {
             const items = []
             while (index < lines.length && /^\s*\d+\.\s+/.test(lines[index])) { items.push(lines[index].replace(/^\s*\d+\.\s+/, '')); index += 1 }
-            output.push(h('ol', { key: key++ }, items.map((item, itemIndex) => h('li', { key: itemIndex }, inline(item, onWikiLink)))))
+            output.push(h('ol', { key: key++ }, items.map((item, itemIndex) => h('li', { key: itemIndex }, inline(item, onWikiLink, citation)))))
             continue
           }
           if (/^\s*\|.*\|\s*$/.test(line) && index + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[index + 1])) {
@@ -567,8 +983,8 @@ window.__ModuleLoader__.load({
             const cells = row => row.replace(/^\s*\|/, '').replace(/\|\s*$/, '').split('|').map(cell => cell.trim())
             output.push(
               h('table', { key: key++ },
-                h('thead', null, h('tr', null, cells(rows[0]).map((cell, cellIndex) => h('th', { key: cellIndex }, inline(cell, onWikiLink))))),
-                h('tbody', null, rows.slice(1).map((row, rowIndex) => h('tr', { key: rowIndex }, cells(row).map((cell, cellIndex) => h('td', { key: cellIndex }, inline(cell, onWikiLink)))))),
+                h('thead', null, h('tr', null, cells(rows[0]).map((cell, cellIndex) => h('th', { key: cellIndex }, inline(cell, onWikiLink, citation))))),
+                h('tbody', null, rows.slice(1).map((row, rowIndex) => h('tr', { key: rowIndex }, cells(row).map((cell, cellIndex) => h('td', { key: cellIndex }, inline(cell, onWikiLink, citation)))))),
               ),
             )
             continue
@@ -576,10 +992,10 @@ window.__ModuleLoader__.load({
           const paragraph = []
           while (index < lines.length && lines[index].trim() && !isBlockStart(lines[index])) { paragraph.push(lines[index]); index += 1 }
           if (paragraph.length === 0) { index += 1; continue }
-          output.push(h('p', { key: key++ }, inline(paragraph.join(' '), onWikiLink)))
+          output.push(h('p', { key: key++ }, inline(paragraph.join(' '), onWikiLink, citation)))
         }
         return output
-      }, [text, onWikiLink])
+      }, [text, onWikiLink, citation])
       return h('div', { className: 'ks-md' }, blocks)
     }
 
@@ -730,6 +1146,7 @@ window.__ModuleLoader__.load({
       const t = useT()
       const [detail, setDetail] = useState(null)
       const [tab, setTab] = useState(() => readPref(tabKeyOf(id), 'files'))
+      const [focus, setFocus] = useState(() => readPref(focusKeyOf(id), false))
       const [error, setError] = useState('')
       const [editOpen, setEditOpen] = useState(false)
       const [deleteOpen, setDeleteOpen] = useState(false)
@@ -739,7 +1156,7 @@ window.__ModuleLoader__.load({
       const handledTaskRef = useRef(null)
       const pageRef = useRef(null)
 
-      useEffect(() => { if (pageRef.current) pageRef.current.scrollTop = 0 }, [tab])
+      useEffect(() => { if (pageRef.current) pageRef.current.scrollTop = 0 }, [tab, focus])
 
       const load = useCallback(async () => {
         try {
@@ -752,15 +1169,55 @@ window.__ModuleLoader__.load({
       }, [id])
 
       useEffect(() => { void load() }, [load])
+      useEffect(() => { writePref(focusKeyOf(id), focus) }, [id, focus])
+
+      const pollTask = useCallback(async () => {
+        try {
+          const data = await request('GET', `/spaces/${id}/task`)
+          setDetail(previous => (previous ? { ...previous, task: data.task } : previous))
+          return data.task
+        } catch {
+          return undefined
+        }
+      }, [id])
 
       const task = detail?.task
       const activeTask = task && (task.status === 'running' || task.status === 'queued')
       const fileBusy = Boolean(detail?.files?.some(file => file.status === 'pending' || file.status === 'parsing'))
       useEffect(() => {
         if (!activeTask && !fileBusy) return undefined
-        const timer = setInterval(() => { void load() }, 2500)
-        return () => clearInterval(timer)
-      }, [activeTask, fileBusy, load])
+        let disposed = false
+        let ticks = 0
+        let busy = false
+        const timer = setInterval(async () => {
+          if (disposed || busy) return
+          busy = true
+          try {
+            ticks += 1
+            if (activeTask) {
+              // Progress comes from the lightweight task endpoint; only refresh the
+              // full detail every fourth tick (~10s) and when the task finishes.
+              const nextTask = await pollTask()
+              if (disposed) return
+              const running = nextTask && (nextTask.status === 'running' || nextTask.status === 'queued')
+              if (!running) {
+                await load()
+                return
+              }
+              if (ticks % 4 === 0) await load()
+            } else if (ticks % 2 === 0) {
+              // Only files are still parsing: a full refresh at half rate (~5s).
+              await load()
+            }
+          } finally {
+            busy = false
+          }
+        }, 2500)
+        return () => {
+          disposed = true
+          clearInterval(timer)
+        }
+      }, [activeTask, fileBusy, load, pollTask])
 
       const startProcessing = async (mode = 'incremental') => {
         try {
@@ -847,7 +1304,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { ref: pageRef, className: classNames('ks-page', tab === 'research' && 'ks-page-research') },
+        { ref: pageRef, className: classNames('ks-page', tab === 'research' && 'ks-page-research', tab === 'research' && focus && 'ks-focus') },
         h('div', { className: 'ks-crumb' }, h(Button, { variant: 'ghost', size: 'sm', icon: 'back', onClick: onBack }, t('back'))),
         h(
           'header',
@@ -905,7 +1362,7 @@ window.__ModuleLoader__.load({
             : tab === 'wiki'
               ? h(WikiTab, { spaceId: id, detail, t, notify, reload: load, startProcessing, activeTask })
               : tab === 'research'
-                ? h(ResearchTab, { spaceId: id, detail, t, notify, reload: load })
+                ? h(ResearchTab, { spaceId: id, detail, t, notify, reload: load, focus, onFocusChange: setFocus })
                 : h(ResultsTab, { spaceId: id, detail, t, notify, reload: load }),
         ),
         editOpen ? h(EditSpaceModal, { space, t, onClose: () => setEditOpen(false), onSaved: async () => { setEditOpen(false); notify(t('saved')); await load() } }) : null,
@@ -1099,51 +1556,83 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function FilePreviewModal({ spaceId, file, t, onClose, focusLabel }) {
+    function FilePreviewModal({ spaceId, file, t, onClose, focusLabels = [] }) {
       const [meta, setMeta] = useState(null)
       const [locators, setLocators] = useState([])
       const [error, setError] = useState('')
       const [offset, setOffset] = useState(0)
+      const [activeLabel, setActiveLabel] = useState(focusLabels[0] ?? '')
       const focusRef = useRef(null)
+      const loadSeqRef = useRef(0)
       const limit = 25
+      const focusSet = new Set(focusLabels)
+      useEffect(() => { setActiveLabel(focusLabels[0] ?? '') }, [focusLabels])
+      useEffect(() => () => { loadSeqRef.current += 1 }, [])
       const load = useCallback(async (nextOffset = 0) => {
+        const seq = ++loadSeqRef.current
         try {
           // 首屏带 label 时由服务端定位到该段并回传 offset，后续翻页按 offset 走。
-          const query = nextOffset === 0 && focusLabel
-            ? `label=${encodeURIComponent(focusLabel)}&limit=${limit}`
+          const query = nextOffset === 0 && activeLabel
+            ? `label=${encodeURIComponent(activeLabel)}&limit=${limit}`
             : `offset=${nextOffset}&limit=${limit}`
           const data = await request('GET', `/spaces/${spaceId}/files/${file.id}/preview?${query}`)
+          // A later chip/file switch owns the panel; drop this stale response.
+          if (seq !== loadSeqRef.current) return
           setMeta(data)
           setLocators(previous => (nextOffset === 0 ? data.locators : [...previous, ...data.locators]))
           setOffset(typeof data.offset === 'number' ? data.offset : nextOffset)
+          setError('')
         } catch (loadError) {
-          setError(loadError.message)
+          if (seq === loadSeqRef.current) setError(loadError.message)
         }
-      }, [file.id, spaceId, focusLabel])
+      }, [file.id, spaceId, activeLabel])
       useEffect(() => { void load(0) }, [load])
       useEffect(() => {
         if (focusRef.current && typeof focusRef.current.scrollIntoView === 'function') {
           focusRef.current.scrollIntoView({ block: 'center' })
         }
       }, [locators])
+      const firstFocusIndex = (() => {
+        const activeIndex = locators.findIndex(locator => locator.label === activeLabel)
+        if (activeIndex >= 0) return activeIndex
+        return locators.findIndex(locator => focusSet.has(locator.label))
+      })()
       return h(
         Modal,
         {
           title: `${t('previewTitle')} · ${file.name}`,
           onClose,
           wide: true,
-          footer: [h(Button, { key: 'close', onClick: onClose }, t('close'))],
+          footer: [
+            h(Button, { key: 'download', onClick: () => window.open(`${API}/spaces/${spaceId}/files/${file.id}`, '_blank') }, t('download')),
+            h(Button, { key: 'close', onClick: onClose }, t('close')),
+          ],
         },
         error ? h('p', { className: 'ks-error' }, error) : null,
+        focusLabels.length > 1
+          ? h('div', { className: 'ks-cite-jump' },
+              h('span', { className: 'ks-muted' }, `${t('citedAt')}：`),
+              focusLabels.map(label => h('button', {
+                key: label,
+                type: 'button',
+                className: classNames('ks-cite-jump-btn', label === activeLabel && 'ks-cite-jump-btn-active'),
+                onClick: () => setActiveLabel(label),
+              }, label)),
+            )
+          : null,
+        meta && activeLabel && !meta.focusLabel
+          ? h('div', { className: 'ks-banner ks-banner-warn' }, h(Icon, { name: 'alert', size: 15 }), h('span', null, t('citeNotLocated')))
+          : null,
         meta
           ? h(React.Fragment, null,
               h('p', { className: 'ks-muted' }, `${(file.ext || '').toUpperCase()} · ${formatSize(file.size)} · ${meta.parser || ''} · ${meta.total} 个出处`),
+              h('p', { className: 'ks-muted' }, t('previewSourceHint')),
               meta.warnings && meta.warnings.length > 0 ? h('div', { className: 'ks-banner ks-banner-warn' }, h(Icon, { name: 'alert', size: 15 }), h('span', null, meta.warnings.join('；'))) : null,
               h('div', { className: 'ks-locator-list' },
                 locators.map((locator, index) => h('div', {
                   key: index,
-                  ref: focusLabel && locator.label === focusLabel ? focusRef : undefined,
-                  className: classNames('ks-locator', focusLabel && locator.label === focusLabel && 'ks-locator-focus'),
+                  ref: index === firstFocusIndex ? focusRef : undefined,
+                  className: classNames('ks-locator', focusSet.has(locator.label) && 'ks-locator-focus'),
                 },
                   h('div', { className: 'ks-locator-label' }, locator.label || `片段 ${index + 1}`),
                   h('pre', { className: 'ks-locator-text' }, locator.text),
@@ -1258,7 +1747,13 @@ window.__ModuleLoader__.load({
     }
 
     // -------------------------------------------------------------- research
-    function ResearchTab({ spaceId, detail, t, notify, reload }) {
+    const STAGE_KEYS = { planning: 'stagePlanning', retrieving: 'stageRetrieving', answering: 'stageAnswering' }
+
+    function stageLabel(t, stage) {
+      return t(STAGE_KEYS[stage] || 'thinking')
+    }
+
+    function ResearchTab({ spaceId, detail, t, notify, reload, focus, onFocusChange }) {
       const [sessionId, setSessionId] = useState(() => {
         const stored = readPref(sessionKeyOf(spaceId), null)
         return stored && detail.sessions.some(item => item.id === stored) ? stored : detail.sessions[0]?.id || null
@@ -1268,17 +1763,49 @@ window.__ModuleLoader__.load({
       // 每个会话各自记录「正在等回答」，避免一个会话在跑就把整个面板锁死。
       const [pendingIds, setPendingIds] = useState(() => new Set())
       const [loadingSession, setLoadingSession] = useState(false)
-      const [renameOpen, setRenameOpen] = useState(false)
-      const [deleteOpen, setDeleteOpen] = useState(false)
+      const [renameTarget, setRenameTarget] = useState(null)
+      const [deleteTarget, setDeleteTarget] = useState(null)
+      const [query, setQuery] = useState('')
       const [saveResult, setSaveResult] = useState(null)
       const [sourcePreview, setSourcePreview] = useState(null)
       const [readSize, setReadSize] = useState(loadReadSize)
+      // 正在流式返回的回答：只存快照，真正的文本在 liveStreams 里，切标签页不中断。
+      const [live, setLive] = useState(null)
+      // 专注模式下先收起会话列表，把宽度留给对话；退出专注再展开。
+      const [navOpen, setNavOpen] = useState(() => !focus)
+      // 用户滚上去看旧内容时不再强行拉回底部，改显示「回到底部」。
+      const [away, setAway] = useState(false)
       const messagesRef = useRef(null)
+      const composerRef = useRef(null)
       const sessionIdRef = useRef(sessionId)
       const pendingRef = useRef(new Set())
+      const deletedSessionsRef = useRef(new Set())
+      const liveSubRef = useRef(null)
+      const liveBoundRef = useRef(null)
       const scrollRestoredRef = useRef(false)
       const lastCountRef = useRef(0)
       const lastScrollSaveRef = useRef(0)
+      const followRef = useRef(true)
+
+      /** Point the tab at one live record (or none); a different record unsubscribes the old one. */
+      function bindLive(record) {
+        if (liveBoundRef.current === record) return
+        if (liveSubRef.current) liveSubRef.current()
+        liveSubRef.current = null
+        liveBoundRef.current = record
+        if (record) {
+          liveSubRef.current = subscribeLive(record, next => {
+            if (next.done) {
+              // 流在别的挂载里结束（例如切去资料页再切回来）：清掉气泡并拉最终会话。
+              setLive(null)
+              if (sessionIdRef.current === next.sessionId) void loadSession(next.sessionId)
+              return
+            }
+            setLive(liveSnapshot(next))
+          })
+        }
+        setLive(liveSnapshot(record))
+      }
 
       useEffect(() => { sessionIdRef.current = sessionId }, [sessionId])
       useEffect(() => { writePref(sessionKeyOf(spaceId), sessionId) }, [spaceId, sessionId])
@@ -1294,7 +1821,53 @@ window.__ModuleLoader__.load({
       }, [spaceId, sessionId, draft])
       useEffect(() => { storeReadSize(readSize) }, [readSize])
 
-      const sending = pendingIds.has(sessionId)
+      // 输入框随内容长高，超过 220px 后自身滚动。
+      useEffect(() => {
+        const node = composerRef.current
+        if (!node) return
+        node.style.height = 'auto'
+        node.style.height = `${Math.min(Math.max(node.scrollHeight, 64), 220)}px`
+      }, [draft])
+
+      // 专注模式默认收起会话列表；用户仍可在专注态手动展开。
+      useEffect(() => { setNavOpen(!focus) }, [focus])
+
+      // 挂载或切回某个会话时，接上仍在跑的流。
+      useEffect(() => {
+        bindLive(liveStreamOf(spaceId, sessionId))
+        return () => {
+          if (liveSubRef.current) liveSubRef.current()
+          liveSubRef.current = null
+          liveBoundRef.current = null
+        }
+      }, [spaceId, sessionId])
+
+      // Esc 先停正在生成的回答，其次退出专注；有弹窗时让弹窗处理自己的 Esc。
+      useEffect(() => {
+        const onKey = event => {
+          if (event.key !== 'Escape') return
+          if (renameTarget || deleteTarget || saveResult || sourcePreview) return
+          const record = liveStreamOf(spaceId, sessionIdRef.current)
+          if (record && !record.stopping) {
+            event.preventDefault()
+            updateLive(record, { stopping: true })
+            void request('POST', `/spaces/${spaceId}/sessions/${sessionIdRef.current}/stop`).catch(error => {
+              updateLive(record, { stopping: false })
+              notify(error.message, 'error')
+            })
+            return
+          }
+          if (!focus) return
+          event.preventDefault()
+          onFocusChange(false)
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [focus, renameTarget, deleteTarget, saveResult, sourcePreview, spaceId, onFocusChange, notify])
+
+      const sending = Boolean(live) || pendingIds.has(sessionId)
+      // 流式正文按 90ms 节流后再走 Markdown，避免每个 token 都重排整段。
+      const streamText = useThrottledValue(live ? live.text : '', 90)
 
       const shiftReadSize = delta => {
         const current = READ_SIZES.indexOf(readSize)
@@ -1318,7 +1891,11 @@ window.__ModuleLoader__.load({
       }, [notify, spaceId])
 
       useEffect(() => { void loadSession(sessionId) }, [sessionId, loadSession])
-      useEffect(() => { if (!sessionId && detail.sessions.length > 0) setSessionId(detail.sessions[0].id) }, [detail.sessions, sessionId])
+      useEffect(() => {
+        if (sessionId) return
+        const first = detail.sessions.find(item => !deletedSessionsRef.current.has(item.id))
+        if (first) setSessionId(first.id)
+      }, [detail.sessions, sessionId])
 
       useEffect(() => {
         scrollRestoredRef.current = false
@@ -1334,20 +1911,42 @@ window.__ModuleLoader__.load({
           if (count === 0) return
           const saved = readPref(scrollKeyOf(spaceId, sessionId), null)
           node.scrollTop = typeof saved === 'number' ? saved : node.scrollHeight
+          const atBottom = node.scrollTop + node.clientHeight >= node.scrollHeight - 120
+          followRef.current = atBottom
+          setAway(!atBottom)
           scrollRestoredRef.current = true
           lastCountRef.current = count
           return
         }
-        if (count > lastCountRef.current || sending) node.scrollTop = node.scrollHeight
+        if (followRef.current && (count > lastCountRef.current || sending)) {
+          node.scrollTop = node.scrollHeight
+          setAway(false)
+        }
         lastCountRef.current = count
-      }, [session?.messages?.length, sending, sessionId, spaceId])
+      }, [session?.messages?.length, sending, live?.text?.length, sessionId, spaceId])
 
       const saveScroll = event => {
+        const node = event.currentTarget
+        followRef.current = node.scrollTop + node.clientHeight >= node.scrollHeight - 120
+        setAway(!followRef.current)
         const now = Date.now()
         if (now - lastScrollSaveRef.current < 600) return
         lastScrollSaveRef.current = now
-        writePref(scrollKeyOf(spaceId, sessionId), Math.round(event.currentTarget.scrollTop))
+        writePref(scrollKeyOf(spaceId, sessionId), Math.round(node.scrollTop))
       }
+
+      const jumpToBottom = () => {
+        const node = messagesRef.current
+        if (!node) return
+        followRef.current = true
+        setAway(false)
+        node.scrollTop = node.scrollHeight
+      }
+
+      // 正文内联引用和末尾引用 chips 都走这里：带上文件与要定位的原文段落。
+      const openCitation = useCallback(part => {
+        if (part?.file) setSourcePreview({ file: part.file, labels: part.labels ?? [] })
+      }, [])
 
       const changeSession = nextId => {
         if (sessionId) writePref(draftKeyOf(spaceId, sessionId), draft)
@@ -1357,6 +1956,7 @@ window.__ModuleLoader__.load({
       const createSession = async () => {
         try {
           const data = await request('POST', `/spaces/${spaceId}/sessions`, {})
+          setQuery('')
           changeSession(data.session.id)
           setSession(data.session)
           await reload()
@@ -1381,7 +1981,7 @@ window.__ModuleLoader__.load({
         const content = draft.trim()
         if (!content) return
         let id = sessionId
-        if (id && pendingRef.current.has(id)) return
+        if (id && (pendingRef.current.has(id) || liveStreamOf(spaceId, id))) return
         if (!id) {
           try {
             const data = await request('POST', `/spaces/${spaceId}/sessions`, {})
@@ -1394,49 +1994,134 @@ window.__ModuleLoader__.load({
             return
           }
         }
+        const localUserId = `local-${Date.now()}`
+        const record = startLive(spaceId, id, content, localUserId)
+        bindLive(record)
         markPending(id, true)
         setDraft('')
-        const optimistic = { id: `local-${Date.now()}`, role: 'user', content, createdAt: new Date().toISOString() }
+        followRef.current = true
+        setAway(false)
+        const optimistic = { id: localUserId, role: 'user', content, createdAt: new Date().toISOString() }
         setSession(previous => (previous && previous.id === id ? { ...previous, messages: [...(previous.messages || []), optimistic] } : previous))
+        let donePayload = null
+        let aborted = false
         try {
-          const data = await request('POST', `/spaces/${spaceId}/sessions/${id}/messages`, { content })
-          // 回答回来时用户可能已在别的会话，只更新它自己所属的那个。
-          if (sessionIdRef.current === id) setSession(data.session)
-          await reload()
+          const response = await fetch(`${API}/spaces/${spaceId}/sessions/${id}/messages/stream`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+            body: JSON.stringify({ content }),
+          })
+          if (!response.ok) {
+            const data = await response.json().catch(() => ({}))
+            throw new Error(data.error || `${t('errorGeneric')} (${response.status})`)
+          }
+          if (!response.body) throw new Error(t('streamFailed'))
+          await readEventStream(response, (event, payload) => {
+            if (event === 'stage') updateLive(record, { stage: payload.stage })
+            else if (event === 'delta') updateLive(record, { text: record.text + String(payload.text ?? '') })
+            else if (event === 'done') donePayload = payload
+            else if (event === 'aborted') aborted = true
+            else if (event === 'error') throw new Error(payload.message || t('streamFailed'))
+          })
+          if (donePayload) {
+            // 回答回来时用户可能已在别的会话，只更新它自己所属的那个。
+            if (sessionIdRef.current === id) setSession(donePayload.session)
+            if (donePayload.stopped) notify(t('stopped'), 'warn')
+            else if (donePayload.interrupted) notify(donePayload.error || t('interrupted'), 'error')
+            await reload()
+          } else if (aborted) {
+            // 还没生成任何内容就被停止：把问题放回输入框，别让用户重打一遍。
+            if (sessionIdRef.current === id) {
+              setDraft(previous => previous || content)
+              await loadSession(id)
+            }
+            notify(t('stopped'), 'warn')
+          } else {
+            throw new Error(t('streamFailed'))
+          }
         } catch (error) {
-          notify(error.message, 'error')
-          if (sessionIdRef.current === id) {
-            setDraft(previous => previous || content)
-            await loadSession(id)
+          if (error?.name === 'AbortError') {
+            if (sessionIdRef.current === id) await loadSession(id)
+            notify(t('stopped'), 'warn')
+          } else {
+            notify(error.message, 'error')
+            if (sessionIdRef.current === id) {
+              setDraft(previous => previous || content)
+              await loadSession(id)
+            }
           }
         } finally {
           markPending(id, false)
+          finishLive(record)
+          if (liveBoundRef.current === record) bindLive(null)
+        }
+      }
+
+      const stop = async () => {
+        const record = liveStreamOf(spaceId, sessionId)
+        if (!record || record.stopping) return
+        updateLive(record, { stopping: true })
+        try {
+          await request('POST', `/spaces/${spaceId}/sessions/${sessionId}/stop`)
+        } catch (error) {
+          updateLive(record, { stopping: false })
+          notify(error.message, 'error')
         }
       }
 
       const messages = session?.messages || []
+      const normalizedQuery = query.trim().toLowerCase()
+      const visibleSessions = normalizedQuery
+        ? detail.sessions.filter(item => String(item.title ?? '').toLowerCase().includes(normalizedQuery))
+        : detail.sessions
 
       return h(
         'div',
         { className: 'ks-tab-body ks-research', style: { '--ks-read-size': `${readSize}px` } },
-        h('aside', { className: 'ks-session-nav' },
-          h('div', { className: 'ks-session-nav-head' },
-            h('span', { className: 'ks-section-title' }, t('research')),
-            h(IconButton, { icon: 'plus', label: t('newSession'), onClick: createSession }),
-          ),
-          detail.sessions.length === 0
-            ? h('p', { className: 'ks-muted ks-pad' }, t('emptySessions'))
-            : detail.sessions.map(item => h('button', {
-                key: item.id,
-                type: 'button',
-                className: classNames('ks-session-link', item.id === sessionId && 'ks-session-link-active'),
-                onClick: () => changeSession(item.id),
-              }, h('span', { className: 'ks-grow ks-ellipsis' }, item.title), h('span', { className: 'ks-muted' }, `${item.messageCount || 0}${pendingIds.has(item.id) ? ' · 运行中' : ''}`))),
-        ),
+        navOpen
+          ? h('aside', { className: 'ks-session-nav' },
+              h('div', { className: 'ks-session-nav-head' },
+                h('span', { className: 'ks-section-title' }, t('research')),
+                h(IconButton, { icon: 'plus', label: t('newSession'), onClick: createSession }),
+              ),
+              detail.sessions.length > 0
+                ? h('div', { className: 'ks-session-search' },
+                    h('input', {
+                      className: 'ks-input',
+                      type: 'search',
+                      value: query,
+                      placeholder: t('searchSessions'),
+                      'aria-label': t('searchSessions'),
+                      onChange: event => setQuery(event.target.value),
+                    }),
+                  )
+                : null,
+              detail.sessions.length === 0
+                ? h('p', { className: 'ks-muted ks-pad' }, t('emptySessions'))
+                : visibleSessions.length === 0
+                  ? h('p', { className: 'ks-muted ks-pad' }, t('noMatchSessions'))
+                  : visibleSessions.map(item => h('div', {
+                      key: item.id,
+                      className: classNames('ks-session-row', item.id === sessionId && 'ks-session-row-active'),
+                    },
+                      h('button', {
+                        type: 'button',
+                        className: 'ks-session-link',
+                        onClick: () => changeSession(item.id),
+                      }, h('span', { className: 'ks-grow ks-ellipsis' }, item.title), h('span', { className: 'ks-muted' }, `${item.messageCount || 0}${pendingIds.has(item.id) ? ' · 运行中' : ''}`)),
+                      h('div', { className: 'ks-session-actions' },
+                        h(IconButton, { icon: 'edit', label: t('rename'), onClick: () => setRenameTarget(item) }),
+                        h(IconButton, { icon: 'trash', label: t('delete'), danger: true, onClick: () => setDeleteTarget(item) }),
+                      ),
+                    )),
+            )
+          : null,
         h('section', { className: 'ks-chat' },
           session
             ? h(React.Fragment, null,
                 h('div', { className: 'ks-chat-head' },
+                  focus ? h(IconButton, { icon: 'list', label: t('sessionList'), pressed: navOpen, onClick: () => setNavOpen(value => !value) }) : null,
+                  focus ? h(IconButton, { icon: 'plus', label: t('newSession'), onClick: createSession }) : null,
                   h('div', { className: 'ks-grow' }, h('div', { className: 'ks-chat-title' }, session.title), h('div', { className: 'ks-muted' }, session.updatedAt ? `${t('updatedAt')} ${formatDate(session.updatedAt)}` : '')),
                   h('div', { className: 'ks-font-ctrl', role: 'group', 'aria-label': t('fontSize'), title: t('fontSize') },
                     h('button', {
@@ -1457,18 +2142,56 @@ window.__ModuleLoader__.load({
                       disabled: readSize === READ_SIZES[READ_SIZES.length - 1],
                     }, 'A+'),
                   ),
-                  h(IconButton, { icon: 'edit', label: t('renameSession'), onClick: () => setRenameOpen(true) }),
-                  h(IconButton, { icon: 'trash', label: t('delete'), danger: true, onClick: () => setDeleteOpen(true) }),
+                  h(IconButton, { icon: 'edit', label: t('renameSession'), onClick: () => setRenameTarget(session) }),
+                  h(IconButton, { icon: 'trash', label: t('delete'), danger: true, onClick: () => setDeleteTarget(session) }),
+                  h(IconButton, { icon: focus ? 'compress' : 'expand', label: focus ? t('exitFocus') : t('focusMode'), pressed: focus, onClick: () => onFocusChange(!focus) }),
                 ),
                 h('div', { className: 'ks-messages', ref: messagesRef, onScroll: saveScroll },
-                  messages.length === 0 ? h(EmptyState, { icon: 'chat', title: t('noMessages') }) : messages.map(message => h(MessageBubble, { key: message.id, message, t, onSave: () => setSaveResult({ title: `研究记录 · ${formatDate(message.createdAt)}`, content: message.content, sessionId }), onOpenSource: citation => {
-                    const file = (detail.files || []).find(item => item.id === citation.fileId)
-                    if (file) setSourcePreview({ file, label: citation.locatorLabel || '' })
-                  } })),
-                  sending ? h('div', { className: 'ks-thinking' }, h(Spinner, { size: 14 }), t('thinking')) : null,
+                  messages.length === 0 && !live ? h(EmptyState, { icon: 'chat', title: t('noMessages') }) : messages.map(message => h(MessageBubble, {
+                    key: message.id,
+                    message,
+                    t,
+                    files: detail.files || [],
+                    onCitation: openCitation,
+                    onSave: () => setSaveResult({ title: `研究记录 · ${formatDate(message.createdAt)}`, content: message.content, sessionId }),
+                    onOpenSource: citation => {
+                      const file = (detail.files || []).find(item => item.id === citation.fileId)
+                      if (file) setSourcePreview({ file, labels: citation.locatorLabel ? [citation.locatorLabel] : [] })
+                    },
+                  })),
+                  live && live.question && !messages.some(message => message.id === live.localUserId)
+                    ? h('div', { className: 'ks-message ks-message-user' },
+                        h('div', { className: 'ks-message-head' }, '你'),
+                        h('div', { className: 'ks-message-body' }, h('p', { className: 'ks-pre-wrap' }, live.question)),
+                      )
+                    : null,
+                  live
+                    ? h('div', { className: 'ks-message ks-message-assistant ks-streaming' },
+                        h('div', { className: 'ks-message-head' },
+                          'AI 研究助手',
+                          h('span', { className: 'ks-muted ks-live-stage' },
+                            h('span', { className: 'ks-live-dot', 'aria-hidden': true }),
+                            live.stopping ? t('stopping') : stageLabel(t, live.stage),
+                          ),
+                        ),
+                        h('div', { className: 'ks-message-body' },
+                          streamText
+                            ? h(Markdown, { text: streamText, files: detail.files || [], onCitation: openCitation, citationLabel: t('openSource'), citationAmbiguousLabel: t('citeAmbiguous') })
+                            : h('span', { className: 'ks-muted' }, '…'),
+                        ),
+                      )
+                    : null,
+                  sending && !live ? h('div', { className: 'ks-thinking' }, h(Spinner, { size: 14 }), t('thinking')) : null,
+                  away && (messages.length > 0 || live)
+                    ? h('button', { type: 'button', className: 'ks-jump', onClick: jumpToBottom },
+                        h(Icon, { name: 'down', size: 14 }),
+                        t('jumpLatest'),
+                      )
+                    : null,
                 ),
                 h('div', { className: 'ks-composer' },
                   h('textarea', {
+                    ref: composerRef,
                     className: 'ks-textarea ks-composer-input',
                     rows: 3,
                     value: draft,
@@ -1477,28 +2200,60 @@ window.__ModuleLoader__.load({
                     onKeyDown: event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } },
                   }),
                   h('div', { className: 'ks-composer-actions' },
-                    h(Button, { variant: 'primary', icon: 'send', onClick: send, disabled: sending || !draft.trim() }, t('send')),
+                    sending
+                      ? h(Button, { icon: 'stop', onClick: stop, disabled: !live || live.stopping }, live && live.stopping ? t('stopping') : t('stop'))
+                      : h(Button, { variant: 'primary', icon: 'send', onClick: send, disabled: !draft.trim() }, t('send')),
                   ),
                 ),
               )
-            : h(EmptyState, { icon: 'chat', title: t('emptySessions'), action: h(Button, { variant: 'primary', icon: 'plus', onClick: createSession }, t('newSession')) }),
+            : h(React.Fragment, null,
+                focus
+                  ? h('div', { className: 'ks-chat-head' },
+                      h('div', { className: 'ks-grow' }),
+                      h(IconButton, { icon: 'list', label: t('sessionList'), pressed: navOpen, onClick: () => setNavOpen(value => !value) }),
+                      h(IconButton, { icon: 'plus', label: t('newSession'), onClick: createSession }),
+                      h(IconButton, { icon: 'compress', label: t('exitFocus'), pressed: true, onClick: () => onFocusChange(false) }),
+                    )
+                  : null,
+                h(EmptyState, { icon: 'chat', title: t('emptySessions'), action: h(Button, { variant: 'primary', icon: 'plus', onClick: createSession }, t('newSession')) }),
+              ),
         ),
-        renameOpen && session ? h(RenameModal, {
+        renameTarget ? h(RenameModal, {
           title: t('renameSession'),
-          initial: session.title,
+          initial: renameTarget.title,
           t,
-          onClose: () => setRenameOpen(false),
+          onClose: () => setRenameTarget(null),
           onSave: async value => {
-            try { await request('PATCH', `/spaces/${spaceId}/sessions/${session.id}`, { title: value }); setRenameOpen(false); await loadSession(session.id); await reload() } catch (error) { notify(error.message, 'error') }
+            try {
+              await request('PATCH', `/spaces/${spaceId}/sessions/${renameTarget.id}`, { title: value })
+              setRenameTarget(null)
+              if (sessionIdRef.current === renameTarget.id) await loadSession(renameTarget.id)
+              await reload()
+            } catch (error) { notify(error.message, 'error') }
           },
         }) : null,
-        deleteOpen && session ? h(ConfirmModal, {
+        deleteTarget ? h(ConfirmModal, {
           title: t('delete'),
           message: t('confirmDeleteSession'),
           danger: true,
           confirmLabel: t('delete'),
-          onClose: () => setDeleteOpen(false),
-          onConfirm: async () => { try { await request('DELETE', `/spaces/${spaceId}/sessions/${session.id}`); setDeleteOpen(false); setSessionId(null); setSession(null); await reload() } catch (error) { notify(error.message, 'error') } },
+          onClose: () => setDeleteTarget(null),
+          onConfirm: async () => {
+            const target = deleteTarget
+            try {
+              await request('DELETE', `/spaces/${spaceId}/sessions/${target.id}`)
+              deletedSessionsRef.current.add(target.id)
+              setDeleteTarget(null)
+              if (sessionIdRef.current === target.id) {
+                const remaining = detail.sessions.filter(item => item.id !== target.id)
+                const next = remaining[0]?.id ?? null
+                setSessionId(next)
+                if (next) await loadSession(next)
+                else setSession(null)
+              }
+              await reload()
+            } catch (error) { notify(error.message, 'error') }
+          },
         }) : null,
         saveResult ? h(ResultEditor, {
           spaceId,
@@ -1510,20 +2265,35 @@ window.__ModuleLoader__.load({
         sourcePreview ? h(FilePreviewModal, {
           spaceId,
           file: sourcePreview.file,
-          focusLabel: sourcePreview.label,
+          focusLabels: sourcePreview.labels,
           t,
           onClose: () => setSourcePreview(null),
         }) : null,
       )
     }
 
-    function MessageBubble({ message, t, onSave, onOpenSource }) {
+    function MessageBubble({ message, t, files, onCitation, onSave, onOpenSource }) {
       const isUser = message.role === 'user'
+      const [copied, setCopied] = useState(false)
       const suggestions = message.recall && Array.isArray(message.recall.suggestions) ? message.recall.suggestions : []
+      const copy = async () => {
+        try {
+          await navigator.clipboard.writeText(String(message.content ?? ''))
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1600)
+        } catch {
+          // Clipboard can be unavailable (permissions/private mode); keep the button silent.
+        }
+      }
       return h(
         'div', { className: classNames('ks-message', isUser ? 'ks-message-user' : 'ks-message-assistant') },
-        h('div', { className: 'ks-message-head' }, isUser ? '你' : 'AI 研究助手', h('span', { className: 'ks-muted' }, formatDate(message.createdAt))),
-        h('div', { className: 'ks-message-body' }, isUser ? h('p', { className: 'ks-pre-wrap' }, message.content) : h(Markdown, { text: message.content })),
+        h('div', { className: 'ks-message-head' },
+          isUser ? '你' : 'AI 研究助手',
+          h('span', { className: 'ks-muted' }, formatDate(message.createdAt)),
+          message.stopped ? h('span', { className: 'ks-chip ks-chip-warn' }, t('stopped')) : null,
+          message.interrupted ? h('span', { className: 'ks-chip ks-chip-danger', title: message.error || '' }, t('interrupted')) : null,
+        ),
+        h('div', { className: 'ks-message-body' }, isUser ? h('p', { className: 'ks-pre-wrap' }, message.content) : h(Markdown, { text: message.content, files, onCitation, citationLabel: t('openSource'), citationAmbiguousLabel: t('citeAmbiguous') })),
         !isUser && message.recall && message.recall.weak
           ? h('div', { className: 'ks-recall' },
               h(Icon, { name: 'alert', size: 14 }),
@@ -1541,7 +2311,12 @@ window.__ModuleLoader__.load({
               onClick: citation.fileId && onOpenSource ? () => onOpenSource(citation) : undefined,
             }, `${citation.fileName}${citation.locatorLabel ? ` · ${citation.locatorLabel}` : ''}`)))
           : null,
-        !isUser ? h('div', { className: 'ks-message-actions' }, h(Button, { size: 'sm', variant: 'ghost', icon: 'book', onClick: onSave }, t('saveAsResult'))) : null,
+        !isUser
+          ? h('div', { className: 'ks-message-actions' },
+              h(Button, { size: 'sm', variant: 'ghost', icon: 'copy', onClick: copy }, copied ? t('copied') : t('copy')),
+              h(Button, { size: 'sm', variant: 'ghost', icon: 'book', onClick: onSave }, t('saveAsResult')),
+            )
+          : null,
       )
     }
 
@@ -1647,12 +2422,12 @@ window.__ModuleLoader__.load({
 .ks-crumb { margin-bottom: 6px; }
 .ks-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
 .ks-card { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); cursor: pointer; transition: border-color .15s ease, background .15s ease; }
-.ks-card:hover { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-mask-1, var(--dsw-alias-bg-layer-2)); }
-.ks-card:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.ks-card:hover { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-interactive-bg-hover); }
+.ks-card:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 .ks-card > .ks-icon { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); color: var(--dsw-alias-label-secondary); opacity: 0; transition: opacity .15s; }
 .ks-card:hover > .ks-icon { opacity: 1; }
 .ks-card-top { display: flex; gap: 12px; align-items: flex-start; padding-right: 18px; }
-.ks-card-icon { width: 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-brand-primary); flex: 0 0 auto; }
+.ks-card-icon { width: 38px; height: 38px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: var(--dsw-alias-interactive-bg-hover); border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-state-business-primary); flex: 0 0 auto; }
 .ks-card-title { margin: 0; font-size: 15px; font-weight: 600; }
 .ks-card-desc { margin: 4px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ks-card-stats { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
@@ -1660,51 +2435,55 @@ window.__ModuleLoader__.load({
 .ks-meta-row { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .ks-meta-row span { display: inline-flex; align-items: center; gap: 2px; }
 .ks-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; transition: background .12s ease, border-color .12s ease, opacity .12s; }
-.ks-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-mask-1, var(--dsw-alias-bg-layer-2)); }
+.ks-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .ks-btn:disabled { opacity: .5; cursor: not-allowed; }
+.ks-btn:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 .ks-btn-sm { height: 28px; padding: 0 9px; font-size: 12px; }
-.ks-btn-primary { background: var(--dsw-alias-brand-primary); border-color: var(--dsw-alias-brand-primary); color: var(--dsw-static-neutral-00, #ffffff); }
-.ks-btn-primary:hover:not(:disabled) { opacity: .9; background: var(--dsw-alias-brand-primary); }
+.ks-btn-primary { background: var(--dsw-alias-button-primary-fill); border-color: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }
+.ks-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); border-color: var(--dsw-alias-button-primary-hover); }
 .ks-btn-ghost { background: transparent; border-color: transparent; }
-.ks-btn-ghost:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
+.ks-btn-ghost:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .ks-btn-danger { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); background: transparent; }
-.ks-btn-danger:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); }
+.ks-btn-danger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover-danger); }
 .ks-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; flex: 0 0 auto; }
-.ks-icon-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-mask-1, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-primary); }
+.ks-icon-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .ks-icon-btn:disabled { opacity: .4; cursor: not-allowed; }
+.ks-icon-btn:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+.ks-icon-btn-active { background: var(--dsw-alias-interactive-bg-hover-solid); color: var(--dsw-alias-label-primary); }
 .ks-icon-btn-danger:hover:not(:disabled) { color: var(--dsw-alias-state-error-primary); }
-.ks-chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; line-height: 1; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.ks-chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; line-height: 1; background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 .ks-chip-success { color: var(--dsw-alias-state-success-primary); }
 .ks-chip-danger { color: var(--dsw-alias-state-error-primary); }
 .ks-chip-warn { color: var(--dsw-alias-state-warn-primary); }
-.ks-chip-info { color: var(--dsw-alias-brand-primary); }
+.ks-chip-info { color: var(--dsw-alias-state-business-primary); }
 .ks-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--dsw-alias-border-l1); margin-bottom: 16px; }
 .ks-tab { appearance: none; border: none; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; padding: 9px 12px; border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .ks-tab:hover { color: var(--dsw-alias-label-primary); }
+.ks-tab:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -1px; }
 .ks-tab-active { color: var(--dsw-alias-label-primary); border-bottom-color: var(--dsw-alias-brand-primary); }
-.ks-tab-count { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); }
+.ks-tab-count { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }
 .ks-tab-body { min-height: 240px; }
 .ks-task { border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; background: var(--dsw-alias-bg-layer-1); }
 .ks-task-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .ks-task-label { font-weight: 600; font-size: 12.5px; }
 .ks-task-progress { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
-.ks-progress { height: 5px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); overflow: hidden; margin-top: 10px; }
-.ks-progress-fill { height: 100%; background: var(--dsw-alias-brand-primary); border-radius: inherit; transition: width .3s ease; }
+.ks-progress { height: 5px; border-radius: 999px; background: var(--dsw-alias-interactive-bg-hover); overflow: hidden; margin-top: 10px; }
+.ks-progress-fill { height: 100%; background: var(--dsw-alias-state-business-primary); border-radius: inherit; transition: width .3s ease; }
 .ks-log { margin-top: 10px; }
 .ks-log summary { cursor: pointer; color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.ks-log pre { margin: 8px 0 0; max-height: 180px; overflow: auto; font-size: 11px; line-height: 1.5; background: var(--dsw-alias-bg-layer-2); padding: 10px; border-radius: 8px; white-space: pre-wrap; }
+.ks-log pre { margin: 8px 0 0; max-height: 180px; overflow: auto; font-size: 11px; line-height: 1.5; background: var(--dsw-alias-markdown-code-block, var(--dsw-alias-bg-layer-2)); padding: 10px; border-radius: 8px; white-space: pre-wrap; }
 .ks-dropzone { border: 1.5px dashed var(--dsw-alias-border-l2); border-radius: 12px; padding: 26px 20px; text-align: center; background: var(--dsw-alias-bg-layer-1); transition: border-color .15s, background .15s; }
-.ks-dropzone-active { border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-2); }
-.ks-dropzone-icon { color: var(--dsw-alias-brand-primary); margin-bottom: 6px; }
+.ks-dropzone-active { border-color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-interactive-bg-hover); }
+.ks-dropzone-icon { color: var(--dsw-alias-state-business-primary); margin-bottom: 6px; }
 .ks-dropzone-title { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 .ks-dropzone-actions { margin-top: 12px; display: flex; justify-content: center; gap: 8px; }
 .ks-upload-list { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; }
-.ks-upload-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; background: var(--dsw-alias-bg-layer-1); font-size: 12px; }
+.ks-upload-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; background: var(--dsw-alias-interactive-bg-hover); font-size: 12px; }
 .ks-file-list, .ks-result-list { margin-top: 14px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; overflow: hidden; background: var(--dsw-alias-bg-layer-1); }
 .ks-file-row, .ks-result-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .ks-file-row:last-child, .ks-result-row:last-child { border-bottom: none; }
-.ks-file-row:hover, .ks-result-row:hover { background: var(--dsw-alias-bg-mask-1, var(--dsw-alias-bg-layer-2)); }
-.ks-file-icon { width: 32px; height: 32px; flex: 0 0 auto; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); display: flex; align-items: center; justify-content: center; }
+.ks-file-row:hover, .ks-result-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ks-file-icon { width: 32px; height: 32px; flex: 0 0 auto; border-radius: 8px; background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); display: flex; align-items: center; justify-content: center; }
 .ks-file-name { font-size: 13px; font-weight: 550; line-height: 1.4; }
 .ks-file-meta { margin-top: 2px; color: var(--dsw-alias-label-secondary); font-size: 11.5px; }
 .ks-row-actions { display: flex; align-items: center; gap: 2px; opacity: .55; transition: opacity .12s; }
@@ -1713,15 +2492,21 @@ window.__ModuleLoader__.load({
 .ks-wiki-grid { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 18px; align-items: start; }
 .ks-wiki-nav { display: flex; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); position: sticky; top: 8px; max-height: 60vh; overflow: auto; }
 .ks-wiki-link { display: flex; align-items: center; gap: 8px; width: 100%; border: none; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12.5px; text-align: left; padding: 7px 9px; border-radius: 7px; cursor: pointer; }
-.ks-wiki-link:hover { background: var(--dsw-alias-bg-mask-1, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-primary); }
-.ks-wiki-link-active { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-weight: 600; }
+.ks-wiki-link:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.ks-wiki-link:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -1px; }
+.ks-wiki-link-active { background: var(--dsw-alias-interactive-bg-hover-solid); color: var(--dsw-alias-label-primary); font-weight: 600; }
 .ks-wiki-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--dsw-alias-label-secondary); opacity: .5; }
 .ks-wiki-content { min-width: 0; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); padding: 18px 20px; min-height: 420px; }
 .ks-wiki-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.ks-page-summary { margin: 0 0 14px; padding: 8px 12px; border-left: 3px solid var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-2); border-radius: 0 8px 8px 0; color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
+.ks-page-summary { margin: 0 0 14px; padding: 8px 12px; border-left: 3px solid var(--dsw-alias-state-business-primary); background: var(--dsw-alias-interactive-bg-hover); border-radius: 0 8px 8px 0; color: var(--dsw-alias-label-secondary); font-size: 12.5px; }
 .ks-wiki-editor { min-height: 420px; }
 .ks-related { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
-.ks-link-btn { border: none; background: transparent; color: var(--dsw-alias-label-primary); text-decoration: underline; text-underline-offset: 2px; font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
+.ks-link-btn { border: none; background: transparent; color: var(--dsw-alias-link); text-decoration: underline; text-underline-offset: 2px; font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
+.ks-link-btn:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.ks-cite-inline { appearance: none; border: none; background: transparent; margin: 0; padding: 0 1px; color: var(--dsw-alias-link); font: inherit; line-height: inherit; cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; border-radius: 3px; }
+.ks-cite-inline:hover { text-decoration-style: solid; background: var(--dsw-alias-interactive-bg-hover); }
+.ks-cite-inline:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+.ks-cite-ambiguous { color: var(--dsw-alias-label-secondary); text-decoration: underline; text-decoration-style: dashed; text-underline-offset: 2px; cursor: help; }
 .ks-md { line-height: 1.75; font-size: var(--ks-read-size, 13px); overflow-wrap: anywhere; }
 .ks-md h1 { font-size: 1.45em; margin: 6px 0 12px; }
 .ks-md h2 { font-size: 1.22em; margin: 20px 0 8px; }
@@ -1730,38 +2515,69 @@ window.__ModuleLoader__.load({
 .ks-md p { margin: 8px 0; }
 .ks-md ul, .ks-md ol { margin: 8px 0; padding-left: 22px; }
 .ks-md li { margin: 3px 0; }
-.ks-md code { background: var(--dsw-alias-bg-layer-2); padding: 1px 5px; border-radius: 5px; font-size: 0.92em; }
-.ks-md pre { background: var(--dsw-alias-bg-layer-2); padding: 12px; border-radius: 8px; overflow: auto; }
+.ks-md code { background: var(--dsw-alias-markdown-inline-code, var(--dsw-alias-bg-layer-2)); padding: 1px 5px; border-radius: 5px; font-size: 0.92em; }
+.ks-md pre { background: var(--dsw-alias-markdown-code-block, var(--dsw-alias-bg-layer-2)); padding: 12px; border-radius: 8px; overflow: auto; }
 .ks-md pre code { background: transparent; padding: 0; }
 .ks-md blockquote { margin: 10px 0; padding: 4px 12px; border-left: 3px solid var(--dsw-alias-border-l2); color: var(--dsw-alias-label-secondary); }
+.ks-md a { color: var(--dsw-alias-link); text-decoration: underline; text-underline-offset: 2px; }
+.ks-md a:hover { text-decoration-thickness: 2px; }
 .ks-md hr { border: none; border-top: 1px solid var(--dsw-alias-border-l1); margin: 16px 0; }
 .ks-md table { border-collapse: collapse; margin: 10px 0; width: 100%; }
 .ks-md th, .ks-md td { border: 1px solid var(--dsw-alias-border-l1); padding: 6px 9px; text-align: left; }
-.ks-md th { background: var(--dsw-alias-bg-layer-2); }
+.ks-md th { background: var(--dsw-alias-markdown-inline-code, var(--dsw-alias-bg-layer-2)); }
 .ks-research { display: flex; gap: 16px; min-height: 480px; }
 .ks-session-nav { width: 220px; flex: 0 0 220px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); padding: 8px; align-self: stretch; display: flex; flex-direction: column; gap: 2px; max-height: 620px; overflow: auto; }
 .ks-session-nav-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 8px; }
 .ks-section-title { margin: 0; font-size: 13px; font-weight: 650; }
 .ks-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
-.ks-session-link { display: flex; align-items: center; gap: 6px; width: 100%; border: none; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; text-align: left; padding: 7px 9px; border-radius: 7px; cursor: pointer; }
-.ks-session-link:hover { background: var(--dsw-alias-bg-mask-1, var(--dsw-alias-bg-layer-2)); color: var(--dsw-alias-label-primary); }
-.ks-session-link-active { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-weight: 600; }
-.ks-chat { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); min-height: 480px; max-height: 620px; }
+.ks-session-row { display: flex; align-items: center; gap: 2px; border-radius: 7px; }
+.ks-session-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ks-session-row-active { background: var(--dsw-alias-interactive-bg-hover-solid); }
+.ks-session-row-active .ks-session-link { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.ks-session-link { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; border: none; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; text-align: left; padding: 7px 9px; border-radius: 7px; cursor: pointer; }
+.ks-session-link:hover { background: transparent; color: var(--dsw-alias-label-primary); }
+.ks-session-link:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -1px; }
+.ks-session-actions { display: flex; align-items: center; opacity: 0; padding-right: 2px; transition: opacity .12s; }
+.ks-session-row:hover .ks-session-actions, .ks-session-row:focus-within .ks-session-actions { opacity: 1; }
+.ks-session-actions .ks-icon-btn { width: 24px; height: 24px; }
+.ks-session-search { padding: 0 4px 8px; }
+.ks-session-search .ks-input { height: 30px; padding: 0 8px; font-size: 12px; }
+@media (hover: none) { .ks-session-actions { opacity: 1; } }
+.ks-chat { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); min-height: 480px; max-height: 620px; }
 .ks-page-research { display: flex; flex-direction: column; overflow-y: auto; padding-bottom: 24px; }
 .ks-page-research > .ks-tabpanel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .ks-page-research .ks-research { flex: 1 1 auto; }
 .ks-page-research .ks-chat { max-height: none; }
 .ks-page-research .ks-session-nav { max-height: none; }
-.ks-font-ctrl { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); flex: 0 0 auto; }
+/* 专注模式：隐藏页头与标签栏，让对话铺满中栏，输入框固定在底部。 */
+.ks-page-research.ks-focus { height: 100%; overflow: hidden; padding: calc(var(--dsh-frame-top-clearance, 0px) + 8px) 0 0; }
+.ks-focus > .ks-crumb, .ks-focus > .ks-space-head, .ks-focus > .ks-tabs, .ks-focus > .ks-task { display: none; }
+.ks-focus > .ks-banner { margin: 0 16px 8px; }
+.ks-focus > .ks-tabpanel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.ks-focus .ks-research { flex: 1 1 auto; min-height: 0; gap: 0; }
+.ks-focus .ks-session-nav { max-height: none; border-radius: 0; border-top: 0; border-bottom: 0; border-left: 0; }
+.ks-focus .ks-chat { max-height: none; min-height: 0; border-radius: 0; border: 0; border-top: 1px solid var(--dsw-alias-border-l1); }
+.ks-focus .ks-chat > .ks-empty { flex: 1 1 auto; border: 0; }
+.ks-focus .ks-messages { min-height: 0; }
+.ks-streaming { border-style: dashed; }
+.ks-streaming .ks-message-body { color: var(--dsw-alias-label-primary); }
+.ks-live-stage { display: inline-flex; align-items: center; gap: 6px; }
+.ks-live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-business-primary); animation: ks-pulse 1s ease-in-out infinite; }
+@keyframes ks-pulse { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
+.ks-jump { position: sticky; bottom: 4px; align-self: flex-end; z-index: 2; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-button-floating-fill, var(--dsw-alias-bg-overlay)); color: var(--dsw-alias-label-primary); box-shadow: 0 6px 18px rgba(0,0,0,.16); font: inherit; font-size: 12px; cursor: pointer; }
+.ks-jump:hover { background: var(--dsw-alias-button-floating-hover, var(--dsw-alias-interactive-bg-hover-solid)); }
+.ks-jump:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .ks-live-dot { animation: none; opacity: 1; } }
+.ks-font-ctrl { display: inline-flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-interactive-bg-hover); flex: 0 0 auto; }
 .ks-font-btn { appearance: none; border: none; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; line-height: 1; height: 24px; min-width: 26px; padding: 0 5px; border-radius: 6px; cursor: pointer; }
-.ks-font-btn:hover:not(:disabled) { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.ks-font-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .ks-font-btn:disabled { opacity: .35; cursor: not-allowed; }
 .ks-font-value { color: var(--dsw-alias-label-secondary); font-size: 10.5px; font-variant-numeric: tabular-nums; min-width: 34px; text-align: center; user-select: none; }
 .ks-chat-head { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
 .ks-chat-title { font-size: 13px; font-weight: 600; }
 .ks-messages { flex: 1 1 auto; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
-.ks-message { max-width: 92%; border-radius: 12px; padding: 10px 14px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-2); }
-.ks-message-user { align-self: flex-end; background: var(--dsw-alias-brand-primary); border-color: transparent; color: var(--dsw-static-neutral-00, #ffffff); }
+.ks-message { max-width: 92%; border-radius: 12px; padding: 10px 14px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); }
+.ks-message-user { align-self: flex-end; background: var(--dsw-specific-bubble, var(--dsw-alias-bg-layer-2)); border-color: var(--dsw-alias-border-l1); color: var(--dsw-alias-label-primary); }
 .ks-message-user .ks-message-head, .ks-message-user .ks-muted { color: inherit; opacity: .8; }
 .ks-message-assistant { align-self: flex-start; }
 .ks-message-head { display: flex; gap: 8px; align-items: baseline; font-size: 11px; font-weight: 600; opacity: .9; }
@@ -1770,25 +2586,26 @@ window.__ModuleLoader__.load({
 .ks-pre-wrap { white-space: pre-wrap; margin: 0; }
 .ks-citations { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .ks-citation { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); border: 1px solid var(--dsw-alias-border-l1); }
-.ks-message-actions { margin-top: 8px; }
+.ks-message-actions { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 4px; }
 .ks-thinking { display: inline-flex; align-items: center; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; padding: 6px 2px; }
 .ks-composer { border-top: 1px solid var(--dsw-alias-border-l1); padding: 10px 12px; }
-.ks-composer-input { resize: vertical; min-height: 64px; }
+.ks-composer-input { resize: none; min-height: 64px; max-height: 220px; overflow-y: auto; }
 .ks-composer-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
 .ks-result-editor { min-height: 300px; }
 .ks-section-head { margin-bottom: 14px; }
 .ks-loading { display: flex; align-items: center; gap: 8px; color: var(--dsw-alias-label-secondary); padding: 28px 0; }
-.ks-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 40px 20px; border: 1px dashed var(--dsw-alias-border-l1); border-radius: 12px; }
-.ks-empty-icon { width: 46px; height: 46px; border-radius: 12px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); display: flex; align-items: center; justify-content: center; margin-bottom: 4px; }
+.ks-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 40px 20px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 12px; }
+.ks-empty-icon { width: 46px; height: 46px; border-radius: 12px; background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); display: flex; align-items: center; justify-content: center; margin-bottom: 4px; }
 .ks-empty-title { margin: 0; font-weight: 600; font-size: 13px; }
 .ks-empty-hint { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; max-width: 520px; line-height: 1.6; }
 .ks-banner { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px; font-size: 12px; line-height: 1.5; margin-bottom: 14px; }
-.ks-banner-warn { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-state-warn-primary); border: 1px solid var(--dsw-alias-border-l1); }
+.ks-banner-warn { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-state-warn-primary); border: 1px solid var(--dsw-alias-border-l1); }
 .ks-error { color: var(--dsw-alias-state-error-primary); font-size: 12px; margin: 8px 0 0; }
-.ks-toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 100; padding: 9px 16px; border-radius: 10px; background: var(--dsw-alias-bg-overlay); color: var(--dsw-alias-label-primary); border: 1px solid var(--dsw-alias-border-l2); box-shadow: 0 8px 28px rgba(0,0,0,.18); font-size: 12.5px; max-width: 70vw; }
-.ks-toast-error { color: var(--dsw-alias-state-error-primary); }
+.ks-toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 100; padding: 9px 16px; border-radius: 10px; background: var(--dsw-alias-toast-bg); color: var(--dsw-alias-toast-label); border: 1px solid var(--dsw-alias-border-l2); box-shadow: 0 8px 28px rgba(0,0,0,.18); font-size: 12.5px; max-width: 70vw; }
+.ks-toast-error { color: var(--dsw-alias-state-error-secondary); }
 .ks-overlay { position: fixed; inset: 0; background: var(--dsw-alias-bg-mask-1, rgba(0,0,0,.38)); display: flex; align-items: flex-start; justify-content: center; padding: max(8vh, calc(var(--dsh-frame-overlay-top, 0px) + 16px)) 20px 20px; z-index: 90; }
-.ks-modal { width: 560px; max-width: 94vw; max-height: 84vh; overflow: auto; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.28); }
+.ks-modal { width: 560px; max-width: 94vw; max-height: 84vh; overflow: auto; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.28); overscroll-behavior: contain; }
+.ks-modal:focus { outline: none; }
 .ks-modal-wide { width: 860px; }
 .ks-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px 0; }
 .ks-modal-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
@@ -1797,20 +2614,26 @@ window.__ModuleLoader__.load({
 .ks-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
 .ks-field-label { font-size: 12px; font-weight: 550; }
 .ks-field-hint { font-size: 11px; color: var(--dsw-alias-label-secondary); }
-.ks-input, .ks-textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; outline: none; }
-.ks-input:focus, .ks-textarea:focus { border-color: var(--dsw-alias-brand-primary); }
+.ks-input, .ks-textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l4); background: var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-label-primary); caret-color: var(--dsw-alias-state-business-primary); font: inherit; font-size: 13px; outline: none; }
+.ks-input::placeholder, .ks-textarea::placeholder { color: var(--dsw-alias-label-caption); opacity: 1; }
+.ks-input:focus, .ks-textarea:focus { border-color: var(--dsw-alias-state-business-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 22%, transparent); }
 .ks-textarea { resize: vertical; line-height: 1.6; }
 .ks-composer .ks-composer-input { font-size: var(--ks-read-size, 13px); line-height: 1.65; }
 .ks-confirm-text { margin: 0; font-size: 13px; line-height: 1.7; }
-.ks-spinner { display: inline-block; border: 2px solid var(--dsw-alias-border-l2); border-top-color: var(--dsw-alias-brand-primary); border-radius: 50%; animation: ks-spin .8s linear infinite; vertical-align: -2px; }
+.ks-spinner { display: inline-block; border: 2px solid var(--dsw-alias-border-l2); border-top-color: var(--dsw-alias-state-business-primary); border-radius: 50%; animation: ks-spin .8s linear infinite; vertical-align: -2px; }
 @keyframes ks-spin { to { transform: rotate(360deg); } }
 .ks-locator-list { display: flex; flex-direction: column; gap: 10px; max-height: 52vh; overflow: auto; margin-top: 12px; }
-.ks-locator { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 8px 10px; background: var(--dsw-alias-bg-base); }
-.ks-locator-focus { border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 2px rgba(77, 107, 254, .22); background: var(--dsw-alias-bg-layer-1); }
+.ks-cite-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 10px; }
+.ks-cite-jump-btn { height: 24px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11.5px; cursor: pointer; }
+.ks-cite-jump-btn:hover { color: var(--dsw-alias-label-primary); }
+.ks-cite-jump-btn-active { background: var(--dsw-alias-state-business-primary); border-color: var(--dsw-alias-state-business-primary); color: var(--dsw-alias-label-primary-foreground); }
+.ks-cite-jump-btn:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+.ks-locator { border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; padding: 8px 10px; background: var(--dsw-alias-markdown-code-block, var(--dsw-alias-bg-layer-2)); }
+.ks-locator-focus { border-color: var(--dsw-alias-border-selected); box-shadow: 0 0 0 2px var(--dsw-alias-border-selected); background: var(--dsw-alias-bg-layer-1); }
 .ks-citation-link { cursor: pointer; }
-.ks-citation-link:hover { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
+.ks-citation-link:hover { border-color: var(--dsw-alias-link); color: var(--dsw-alias-link); }
 .ks-citation:disabled { cursor: default; }
-.ks-recall { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; margin-top: 8px; padding: 7px 10px; border-radius: 8px; font-size: 12px; line-height: 1.6; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-1); border: 1px dashed var(--dsw-alias-border-l2); }
+.ks-recall { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; margin-top: 8px; padding: 7px 10px; border-radius: 8px; font-size: 12px; line-height: 1.6; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-interactive-bg-hover); border: 1px dashed var(--dsw-alias-border-l2); }
 .ks-locator-label { font-size: 11px; font-weight: 600; color: var(--dsw-alias-label-secondary); margin-bottom: 4px; }
 .ks-locator-text { margin: 0; font-family: inherit; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 860px) {
@@ -1829,6 +2652,14 @@ window.__ModuleLoader__.load({
       app = { ctx }
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'knowledge-space: locale')
       ctx.effect(() => {
+        const onFocusIn = event => {
+          const target = event.target
+          if (target instanceof Element && !target.closest('.ks-modal')) lastFocusedOutsideModal = target
+        }
+        document.addEventListener('focusin', onFocusIn, true)
+        return () => document.removeEventListener('focusin', onFocusIn, true)
+      }, 'knowledge-space: focus memory')
+      ctx.effect(() => {
         const style = document.createElement('style')
         style.setAttribute('data-knowledge-space', '')
         style.textContent = CSS
@@ -1844,6 +2675,6 @@ window.__ModuleLoader__.load({
       )
     }
 
-    return { inject: ['slots', 'locale'], apply }
+    return { inject: ['slots', 'locale'], apply, __test: { splitInlineCitations, parseCitationLabels, citationVariants, classifyMarkdownLink } }
   },
 })

@@ -16,6 +16,22 @@ async function withStore(fn) {
   }
 }
 
+test('revision changes when the files or knowledge file changes', async () => {
+  await withStore(async store => {
+    const space = await store.createSpace({ name: '修订' })
+    const before = await store.revision(space.id)
+    assert.equal(typeof before.files, 'string')
+    const file = await store.addFile(space.id, { name: 'a.txt', bytes: Buffer.from('内容', 'utf8') })
+    const afterFile = await store.revision(space.id)
+    assert.notEqual(afterFile.files, before.files)
+    await store.writeKnowledge(space.id, { facts: [{ id: 'f1' }] })
+    const afterKnowledge = await store.revision(space.id)
+    assert.notEqual(afterKnowledge.knowledge, afterFile.knowledge)
+    assert.equal(afterKnowledge.files, afterFile.files)
+    assert.equal(file.status, 'pending')
+  })
+})
+
 test('creates, renames, lists and deletes a space', async () => {
   await withStore(async store => {
     const space = await store.createSpace({ name: '测试空间', description: '一个测试' })
