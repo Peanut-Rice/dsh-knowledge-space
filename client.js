@@ -34,6 +34,13 @@ window.__ModuleLoader__.load({
     const zh = {
       panel: '我的资料空间',
       panelHint: '个人 AI 研究工作空间',
+      searchPlaceholder: '搜索全部资料与 Wiki 页面…',
+      searchSearching: '搜索中…',
+      searchEmpty: '没有找到匹配的内容',
+      searchEmptyHint: '换个说法，或者确认相关文件已解析完成',
+      searchUnindexed: '另有 {count} 个文件未建立索引（未解析或解析失败）',
+      searchResultCount: '找到 {count} 条结果',
+      searchFrom: '来自',
       newSpace: '新建资料空间',
       spaces: '资料空间',
       name: '名称',
@@ -168,6 +175,13 @@ window.__ModuleLoader__.load({
     const en = {
       panel: 'My knowledge space',
       panelHint: 'A personal AI research workspace',
+      searchPlaceholder: 'Search every file and wiki page…',
+      searchSearching: 'Searching…',
+      searchEmpty: 'No matches',
+      searchEmptyHint: 'Try another wording, or check that the file finished parsing',
+      searchUnindexed: '{count} more file(s) are not indexed yet (not parsed, or parsing failed)',
+      searchResultCount: '{count} result(s)',
+      searchFrom: 'from',
       newSpace: 'New space',
       spaces: 'Spaces',
       name: 'Name',
@@ -1009,7 +1023,11 @@ window.__ModuleLoader__.load({
       })
       const [toast, setToast] = useState(null)
       const [createOpen, setCreateOpen] = useState(false)
+      const [query, setQuery] = useState('')
+      const [searchState, setSearchState] = useState({ phase: 'idle', results: [], unindexed: [], error: '' })
+      const [previewHit, setPreviewHit] = useState(null)
       const toastTimer = useRef(null)
+      const searching = query.trim().length >= 2
 
       const notify = useCallback((message, kind = 'ok') => {
         setToast({ message, kind })
@@ -1031,6 +1049,30 @@ window.__ModuleLoader__.load({
 
       useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current) }, [])
 
+      // 全局搜索：两个字符以上才查，输入停 220ms 再发请求，避免每敲一下打一次后端。
+      useEffect(() => {
+        const term = query.trim()
+        if (term.length < 2) {
+          setSearchState(previous => (previous.phase === 'idle' ? previous : { phase: 'idle', results: [], unindexed: [], error: '' }))
+          return undefined
+        }
+        let disposed = false
+        setSearchState(previous => ({ ...previous, phase: 'searching' }))
+        const timer = setTimeout(async () => {
+          try {
+            const data = await request('GET', `/search?q=${encodeURIComponent(term)}&limit=20`)
+            if (disposed) return
+            setSearchState({ phase: 'ready', results: data.results ?? [], unindexed: data.unindexed ?? [], error: '' })
+          } catch (error) {
+            if (!disposed) setSearchState({ phase: 'error', results: [], unindexed: [], error: error.message })
+          }
+        }, 220)
+        return () => {
+          disposed = true
+          clearTimeout(timer)
+        }
+      }, [query])
+
       const openSpace = id => {
         writePref(LAST_SPACE_KEY, id)
         setView({ kind: 'space', id })
@@ -1041,6 +1083,17 @@ window.__ModuleLoader__.load({
         writePref(LAST_SPACE_KEY, null)
         setView({ kind: 'list' })
         void loadState()
+      }
+
+      // Wiki 命中跳到该空间的 Wiki 标签并选中页面；文件命中直接开原文预览。
+      const openHit = hit => {
+        if (hit.kind === 'wiki') {
+          writePref(tabKeyOf(hit.spaceId), 'wiki')
+          writePref(wikiKeyOf(hit.spaceId), hit.slug)
+          openSpace(hit.spaceId)
+          return
+        }
+        setPreviewHit(hit)
       }
 
       // 上次打开的空间可能已被删除：回到列表，别停在一个打不开的页面。
@@ -1060,6 +1113,35 @@ window.__ModuleLoader__.load({
         )
       }
 
+      const searchView = h(
+        'div',
+        { className: 'ks-results' },
+        searchState.phase === 'searching' && searchState.results.length === 0
+          ? h('div', { className: 'ks-loading' }, h(Spinner, { size: 16 }), ` ${t('searchSearching')}`)
+          : searchState.phase === 'error'
+            ? h('div', { className: 'ks-banner ks-banner-warn' }, h(Icon, { name: 'alert', size: 16 }), h('span', null, searchState.error || t('errorGeneric')))
+            : searchState.results.length === 0
+              ? h(EmptyState, { icon: 'search', title: t('searchEmpty'), hint: t('searchEmptyHint') })
+              : h(
+                  React.Fragment,
+                  null,
+                  h('p', { className: 'ks-muted ks-search-count' }, t('searchResultCount').replace('{count}', String(searchState.results.length))),
+                  h(
+                    'div',
+                    { className: 'ks-result-list' },
+                    searchState.results.map((hit, index) => h(SearchHit, {
+                      key: `${hit.kind}:${hit.spaceId}:${hit.fileId || hit.slug}:${hit.label || ''}:${index}`,
+                      hit,
+                      t,
+                      onOpen: () => openHit(hit),
+                    })),
+                  ),
+                ),
+        searchState.unindexed.length > 0
+          ? h('p', { className: 'ks-muted ks-search-note' }, searchState.unindexed.map(item => t('searchUnindexed').replace('{count}', String(item.count))).join('；'))
+          : null,
+      )
+
       return h(
         'div',
         { className: 'ks-page' },
@@ -1069,24 +1151,74 @@ window.__ModuleLoader__.load({
           h('div', null, h('h1', { className: 'ks-title' }, t('panel')), h('p', { className: 'ks-subtitle' }, t('panelHint'))),
           h('div', { className: 'ks-head-actions' }, h(Button, { variant: 'primary', icon: 'plus', onClick: () => setCreateOpen(true) }, t('newSpace'))),
         ),
+        h(
+          'div',
+          { className: 'ks-search' },
+          h(Icon, { name: 'search', size: 16 }),
+          h('input', {
+            className: 'ks-search-input',
+            value: query,
+            placeholder: t('searchPlaceholder'),
+            'aria-label': t('searchPlaceholder'),
+            onChange: event => setQuery(event.target.value),
+            onKeyDown: event => { if (event.key === 'Escape') setQuery('') },
+          }),
+          query
+            ? h('button', { type: 'button', className: 'ks-search-clear', 'aria-label': t('close'), onClick: () => setQuery('') }, h(Icon, { name: 'close', size: 14 }))
+            : null,
+        ),
         state.model && !state.model.available ? h('div', { className: 'ks-banner ks-banner-warn' }, h(Icon, { name: 'alert', size: 16 }), h('span', null, t('modelMissing'))) : null,
-        state.phase === 'loading'
-          ? h('div', { className: 'ks-loading' }, h(Spinner, { size: 18 }), ' 正在加载…')
-          : state.phase === 'error'
-            ? h('div', { className: 'ks-banner ks-banner-warn' },
-                h(Icon, { name: 'alert', size: 16 }),
-                h('span', { className: 'ks-grow' }, t('loadFailed')),
-                h(Button, { size: 'sm', onClick: () => { setState(previous => ({ ...previous, phase: 'loading' })); void loadState() } }, t('retry')),
-              )
-            : state.spaces.length === 0
-              ? h(EmptyState, { icon: 'folder', title: t('spaces'), hint: t('emptySpaces'), action: h(Button, { variant: 'primary', icon: 'plus', onClick: () => setCreateOpen(true) }, t('newSpace')) })
-              : h(
-                  'div',
-                  { className: 'ks-card-grid' },
-                  state.spaces.map(space => h(SpaceCard, { key: space.id, space, t, onOpen: () => openSpace(space.id), notify })),
-                ),
+        searching
+          ? searchView
+          : state.phase === 'loading'
+            ? h('div', { className: 'ks-loading' }, h(Spinner, { size: 18 }), ' 正在加载…')
+            : state.phase === 'error'
+              ? h('div', { className: 'ks-banner ks-banner-warn' },
+                  h(Icon, { name: 'alert', size: 16 }),
+                  h('span', { className: 'ks-grow' }, t('loadFailed')),
+                  h(Button, { size: 'sm', onClick: () => { setState(previous => ({ ...previous, phase: 'loading' })); void loadState() } }, t('retry')),
+                )
+              : state.spaces.length === 0
+                ? h(EmptyState, { icon: 'folder', title: t('spaces'), hint: t('emptySpaces'), action: h(Button, { variant: 'primary', icon: 'plus', onClick: () => setCreateOpen(true) }, t('newSpace')) })
+                : h(
+                    'div',
+                    { className: 'ks-card-grid' },
+                    state.spaces.map(space => h(SpaceCard, { key: space.id, space, t, onOpen: () => openSpace(space.id), notify })),
+                  ),
         createOpen ? h(CreateSpaceModal, { t, onClose: () => setCreateOpen(false), onCreated: space => { setCreateOpen(false); notify(t('saved')); openSpace(space.id) } }) : null,
+        previewHit
+          ? h(FilePreviewModal, {
+              spaceId: previewHit.spaceId,
+              file: { id: previewHit.fileId, name: previewHit.fileName, ext: previewHit.ext, size: previewHit.size },
+              t,
+              focusLabels: previewHit.label ? [previewHit.label] : [],
+              onClose: () => setPreviewHit(null),
+            })
+          : null,
         h(Toast, { toast }),
+      )
+    }
+
+    /** One cross-space hit: file passage or Wiki page. */
+    function SearchHit({ hit, t, onOpen }) {
+      return h(
+        'article',
+        {
+          className: 'ks-result',
+          onClick: onOpen,
+          tabIndex: 0,
+          role: 'button',
+          onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen() } },
+        },
+        h(
+          'div',
+          { className: 'ks-result-head' },
+          h(Icon, { name: hit.kind === 'wiki' ? 'book' : 'file', size: 14 }),
+          h('span', { className: 'ks-result-name' }, hit.kind === 'wiki' ? hit.title : hit.fileName),
+          h('span', { className: 'ks-result-space' }, `${t('searchFrom')} ${hit.spaceName}`),
+          hit.label ? h('span', { className: 'ks-result-label' }, hit.label) : null,
+        ),
+        h('p', { className: 'ks-result-snippet' }, hit.snippet),
       )
     }
 
@@ -2421,6 +2553,22 @@ window.__ModuleLoader__.load({
 .ks-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .ks-crumb { margin-bottom: 6px; }
 .ks-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.ks-search { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 0 12px; height: 40px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); }
+.ks-search:focus-within { border-color: var(--dsw-alias-border-l2); }
+.ks-search-input { flex: 1 1 auto; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--dsw-alias-label-primary); font-size: 13px; }
+.ks-search-input::placeholder { color: var(--dsw-alias-label-secondary); }
+.ks-search-clear { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+.ks-search-clear:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.ks-search-count { margin: 0 0 8px; }
+.ks-search-note { margin: 12px 0 0; }
+.ks-result-list { display: flex; flex-direction: column; gap: 8px; }
+.ks-result { padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); cursor: pointer; transition: border-color .15s ease, background .15s ease; }
+.ks-result:hover { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-interactive-bg-hover); }
+.ks-result:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.ks-result-head { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
+.ks-result-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ks-result-space, .ks-result-label { color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; flex: 0 0 auto; }
+.ks-result-snippet { margin: 6px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ks-card { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); cursor: pointer; transition: border-color .15s ease, background .15s ease; }
 .ks-card:hover { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-interactive-bg-hover); }
 .ks-card:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }

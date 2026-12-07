@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { createApi } from './lib/api.js'
 import { createPipeline } from './lib/pipeline.js'
 import { createResearch } from './lib/research.js'
+import { createSearch } from './lib/search.js'
 import { createStore } from './lib/store.js'
 import { registerTools } from './lib/tools.js'
 
@@ -29,10 +30,12 @@ export function apply(ctx, config = {}) {
   const getConfig = () => config
   const pipeline = createPipeline({ ctx, store, getConfig })
   const research = createResearch({ ctx, store, getConfig })
+  const search = createSearch({ store })
   const api = createApi({
     store,
     pipeline,
     research,
+    search,
     getConfig,
     // DSH's login/trust fence, used for non-loopback callers (like dshmarket).
     getGate: () => {

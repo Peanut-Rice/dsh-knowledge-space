@@ -20,8 +20,9 @@
 5. **成果管理**：把研究回答保存为成果，支持查看、编辑、导出 Markdown。
 6. **实体链接与索引**：消歧后把实体名称解析为稳定的实体 id，事实、关系、待核实问题都挂到实体上，并生成 `entityIndex`（实体 → 事实 / 关系 / 问题 / 来源文件）。研究时先按问题里的实体名命中锚点，再沿实体索引取回知识；老空间在首次读取时自动补建，无需重跑加工。
 7. **加工进度**：面板显示「已核验 / 总数 · 待核验 · 预计还需 N 轮」，并支持「连续加工到核验完」——每轮跑完自动继续，一轮没有新进展或没有待核验事实时自动停止。
-8. **外观跟随系统**：按钮、输入框、悬停 / 选中态、代码块、引用和弹窗全部使用 DSH 主题 token，浅色 / 深色模式自动切换，不写死颜色。
-9. **Agent 工具**：`knowledge_space_list`、`knowledge_space_query`、`knowledge_space_read_page`、`knowledge_space_entity`（实体档案：关联事实、关系链路、待核实问题），让普通 Chat 会话也能检索资料空间、读取知识页面并按实体深入追问。
+8. **全局搜索**：在资料空间列表顶部一个输入框里搜全部空间——文件名、正文段落和 Wiki 页面一起检索，按相关度排序；文件命中点开就跳到原文那一段，Wiki 命中直接打开对应页面。索引按空间增量维护（复用检索缓存的时间戳），不额外占磁盘；尚未解析的文件会单独提示，不会悄悄消失。
+9. **外观跟随系统**：按钮、输入框、悬停 / 选中态、代码块、引用和弹窗全部使用 DSH 主题 token，浅色 / 深色模式自动切换，不写死颜色。
+10. **Agent 工具**：`knowledge_space_list`、`knowledge_space_query`、`knowledge_space_read_page`、`knowledge_space_entity`（实体档案：关联事实、关系链路、待核实问题），让普通 Chat 会话也能检索资料空间、读取知识页面并按实体深入追问。
 
 ## 安装
 
@@ -101,6 +102,7 @@ D:\DSH\plugins\dsh-knowledge-space
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/state` | 资料空间列表、模型状态 |
+| GET | `/search?q=` | 跨空间检索文件段落与 Wiki 页面（返回出处标签与摘要） |
 | POST | `/spaces` | 新建空间 |
 | GET/PATCH/DELETE | `/spaces/:id` | 详情 / 编辑 / 删除 |
 | POST | `/spaces/:id/files` | 上传文件（原始字节 + `x-file-name`） |
@@ -133,7 +135,7 @@ D:\DSH\plugins\dsh-knowledge-space
 node --test test/*.test.mjs
 ```
 
-测试覆盖 ZIP/OOXML 解析、TXT/Markdown 解析、PDF 内置提取、资料空间存储与 Wiki 版本、实体链接与实体索引、流式回答与停止、内联引用解析与原文定位、链接协议白名单、检索缓存。真实文件冒烟、运行中端到端验证与手工验收清单见 [docs/TESTING.md](docs/TESTING.md)。
+测试覆盖 ZIP/OOXML 解析、TXT/Markdown 解析、PDF 内置提取、资料空间存储与 Wiki 版本、实体链接与实体索引、流式回答与停止、内联引用解析与原文定位、链接协议白名单、检索缓存、跨空间搜索（排序、同名文件、未解析提示、索引自动失效）。真实文件冒烟、运行中端到端验证与手工验收清单见 [docs/TESTING.md](docs/TESTING.md)。
 
 ## 已知限制
 
