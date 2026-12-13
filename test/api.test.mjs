@@ -32,7 +32,7 @@ async function withServer(fn) {
     text: '一二三四',
     parser: 'test-parser',
   })
-  const handler = createApi({ store, pipeline: pipelineStub, research: {}, getConfig: () => ({}), getGate: () => null })
+  const handler = createApi({ store, pipeline: pipelineStub, research: {}, getConfig: () => ({}) })
   const server = createServer(handler)
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${server.address().port}/knowledge-space/api`

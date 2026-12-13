@@ -1,6 +1,6 @@
 {
   "name": "dsh-knowledge-space",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "我的资料空间 — personal AI research spaces with a Knowledge Wiki pipeline, file management and independent research sessions. / Personal research spaces for DSH.",
   "type": "module",

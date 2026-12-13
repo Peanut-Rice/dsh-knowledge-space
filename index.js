@@ -24,6 +24,39 @@ function defaultDataDir(config) {
   return join(home, 'knowledge-space')
 }
 
+/** Whether one DSH bind address is a loopback literal (the server rejects wildcards). */
+function isLoopbackBind(host) {
+  const value = String(host ?? '').trim().toLowerCase()
+  if (value === '::1' || value === '0:0:0:0:0:0:0:1' || value === 'localhost') return true
+  if (value.startsWith('127.')) return true
+  const mapped = /^(?:0{0,4}:){2,}ffff:(\d{1,3}(?:\.\d{1,3}){3})$/u.exec(value)
+  return mapped !== null && mapped[1].startsWith('127.')
+}
+
+/**
+ * Whether this deployment is reachable only from this machine: a loopback bind
+ * address and no trusted host naming a remote authority. Fail closed — an
+ * unreadable connection service counts as remote.
+ */
+function loopbackOnly(ctx) {
+  let remote = true
+  try {
+    remote = ctx.get('connection')?.allowsRemoteAuthorities === true
+  } catch {
+    remote = true
+  }
+  return !remote && isLoopbackBind(ctx.webServer?.host)
+}
+
+/**
+ * The carrier's route policy. A loopback-only host keeps its API open to local
+ * tools, as before; every other deployment requires a DSH credential, which the
+ * carrier verifies before the handler runs.
+ */
+function routeAuth(ctx) {
+  return () => (loopbackOnly(ctx) ? 'anonymous' : 'required')
+}
+
 export function apply(ctx, config = {}) {
   const dataDir = defaultDataDir(config)
   const store = createStore(dataDir)
@@ -37,12 +70,6 @@ export function apply(ctx, config = {}) {
     research,
     search,
     getConfig,
-    // DSH's login/trust fence, used for non-loopback callers (like dshmarket).
-    getGate: () => {
-      const connection = ctx.get('connection')
-      const gate = connection?.requestRejection
-      return typeof gate === 'function' ? request => gate.call(connection, request) : undefined
-    },
   })
   const ready = (async () => {
     await store.init()
@@ -57,6 +84,7 @@ export function apply(ctx, config = {}) {
       ctx.webServer.register({
         kind: 'prefix',
         path: '/knowledge-space/api',
+        auth: routeAuth(ctx),
         handler: (request, response) => {
           void ready.then(() => api(request, response))
         },
